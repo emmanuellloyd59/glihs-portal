@@ -11,7 +11,7 @@ import app as portal
 from school_network import initialize_school_network_schema
 from identity_memberships import initialize_membership_schema
 from authorization import initialize_authorization_schema
-from school_websites import initialize_school_website_schema
+from school_websites import initialize_school_website_schema, _clean_layout, _starter_layout
 
 
 class SchoolWebsiteTests(unittest.TestCase):
@@ -186,6 +186,71 @@ class SchoolWebsiteTests(unittest.TestCase):
             connection.close()
         response = self.client.get("/about", base_url="https://pending.school-a.example")
         self.assertEqual(response.status_code, 404)
+
+    def test_visual_layout_renders_safe_sections_on_public_site(self):
+        connection = portal.get_db_connection()
+        try:
+            connection.execute(
+                """UPDATE school_website_pages SET layout_json=?
+                   WHERE website_id=? AND slug='home'""",
+                ('{"sections":[{"type":"hero","heading":"Welcome to our school","body":"A safe public introduction."},{"type":"feature_grid","heading":"Our programmes","items":[{"title":"Primary","body":"Strong foundations."}]}]}',
+                 self.site_a),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        response = self.client.get("/school-sites/school-a-site")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Welcome to our school", response.data)
+        self.assertIn(b"Our programmes", response.data)
+        self.assertIn(b"Strong foundations.", response.data)
+        self.assertIn(b"@media(max-width:600px)", response.data)
+
+    def test_visual_layout_escapes_html_and_never_executes_markup(self):
+        connection = portal.get_db_connection()
+        try:
+            connection.execute(
+                """UPDATE school_website_pages SET layout_json=?
+                   WHERE website_id=? AND slug='home'""",
+                ('{"sections":[{"type":"text","heading":"<script>alert(1)</script>","body":"<img src=x onerror=alert(2)>"}]}',
+                 self.site_a),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        response = self.client.get("/school-sites/school-a-site")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"<script>alert(1)</script>", response.data)
+        self.assertNotIn(b"<img src=x onerror=alert(2)>", response.data)
+        self.assertIn(b"&lt;script&gt;", response.data)
+
+    def test_visual_layout_rejects_unknown_components_and_unsafe_urls(self):
+        with self.assertRaises(Exception):
+            _clean_layout({"sections": [{"type": "execute_python", "code": "pass"}]})
+        with self.assertRaises(Exception):
+            _clean_layout({"sections": [{"type": "image", "image_url": "javascript:alert(1)"}]})
+
+    def test_page_templates_are_declarative_and_cover_requested_page_types(self):
+        for page_type in ("home", "about", "admissions", "academics", "staff", "news", "events", "contact"):
+            layout = _starter_layout(page_type, page_type.title())
+            self.assertIsInstance(layout["sections"], list)
+            self.assertTrue(layout["sections"])
+            self.assertTrue(all(section["type"] for section in layout["sections"]))
+
+    def test_revision_table_and_layout_column_are_created_idempotently(self):
+        initialize_school_website_schema(portal.get_db_connection)
+        connection = portal.get_db_connection()
+        try:
+            columns = {row["name"] for row in connection.execute(
+                "PRAGMA table_info(school_website_pages)"
+            ).fetchall()}
+            self.assertIn("layout_json", columns)
+            revision_table = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='school_website_page_revisions'"
+            ).fetchone()
+            self.assertIsNotNone(revision_table)
+        finally:
+            connection.close()
 
     def test_schema_initialization_is_idempotent(self):
         initialize_school_website_schema(portal.get_db_connection)
