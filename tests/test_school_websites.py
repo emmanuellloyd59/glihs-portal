@@ -285,6 +285,14 @@ class SchoolWebsiteTests(unittest.TestCase):
                 connection.execute("SELECT COUNT(*) AS n FROM school_website_pages").fetchone()["n"],
                 4,
             )
+            legacy_live = connection.execute(
+                """SELECT published_slug,published_title,published_content
+                   FROM school_website_pages WHERE website_id=? AND slug='home'""",
+                (self.site_a,),
+            ).fetchone()
+            self.assertEqual(legacy_live["published_slug"], "home")
+            self.assertEqual(legacy_live["published_title"], "School A")
+            self.assertEqual(legacy_live["published_content"], "Welcome to School A")
         finally:
             connection.close()
 
