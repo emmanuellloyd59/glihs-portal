@@ -7,6 +7,9 @@ profile fields. All schema changes are additive and idempotent.
 import json
 import re
 import secrets
+from pathlib import Path
+
+from school_website_cms import initialize_school_website_cms_schema
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -154,6 +157,7 @@ def initialize_school_website_schema(connection_factory):
         raise
     finally:
         connection.close()
+    initialize_school_website_cms_schema(connection_factory)
 
 
 def _json_object(value, default=None):
@@ -397,7 +401,7 @@ def _render_builder_sections(layout, school):
 {% if s.type == 'image' and s.image_url %}<figure><img src="{{ s.image_url }}" alt="{{ s.alt or s.caption or '' }}" loading="lazy">{% if s.caption %}<figcaption>{{ s.caption }}</figcaption>{% endif %}</figure>{% endif %}
 {% if s.type == 'hero' and s.image_url %}<img class="hero-image" src="{{ s.image_url }}" alt="{{ s.alt or '' }}" loading="lazy">{% endif %}
 {% if s.type in ['feature_grid','staff_directory','news_list','events_list','admissions_steps','academics_grid'] %}
-<div class="content-grid">{% for item in s.items or [] %}<article class="content-card">
+<div class="content-grid">{% for item in s['items'] or [] %}<article class="content-card">
 {% if item.image_url %}<img src="{{ item.image_url }}" alt="" loading="lazy">{% endif %}
 {% if item.date %}<p class="date">{{ item.date }}</p>{% endif %}
 {% if item.title or item.name %}<h3>{{ item.title or item.name }}</h3>{% endif %}
@@ -1169,4 +1173,9 @@ loadWebsites().catch(e=>say(e.message));
         finally:
             connection.close()
 
+    from school_website_cms import create_school_website_cms_blueprint
+    bp.register_blueprint(create_school_website_cms_blueprint(
+        connection_factory, require_school_context,
+        Path(__file__).resolve().parent / "instance",
+    ))
     return bp
