@@ -125,8 +125,19 @@ def initialize_school_website_schema(connection_factory):
             ON school_website_page_revisions(school_id,website_id,page_id,version_number DESC);
         """)
         page_columns = {row["name"] for row in connection.execute("PRAGMA table_info(school_website_pages)").fetchall()}
-        if "layout_json" not in page_columns:
-            connection.execute("ALTER TABLE school_website_pages ADD COLUMN layout_json TEXT NOT NULL DEFAULT '{}'")
+        additive_columns = {
+            "layout_json": "TEXT NOT NULL DEFAULT '{}'",
+            "published_slug": "TEXT",
+            "published_title": "TEXT",
+            "published_content": "TEXT",
+            "published_layout_json": "TEXT",
+        }
+        for column, declaration in additive_columns.items():
+            if column not in page_columns:
+                connection.execute("ALTER TABLE school_website_pages ADD COLUMN " + column + " " + declaration)
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_website_pages_published_slug ON school_website_pages(website_id,school_id,published_slug,status)"
+        )
         connection.commit()
     except Exception:
         connection.rollback()
@@ -412,18 +423,33 @@ def _public_response(connection, website, page_slug, preview=False):
     ).fetchone()
     if not school:
         abort(404)
-    page = connection.execute(
-        """SELECT slug,title,content,layout_json,status FROM school_website_pages
-           WHERE website_id=? AND school_id=? AND slug=? AND status IN ('published','draft')""",
-        (website["id"], website["school_id"], page_slug),
-    ).fetchone()
+    if preview:
+        page = connection.execute(
+            """SELECT slug,title,content,layout_json,status FROM school_website_pages
+               WHERE website_id=? AND school_id=? AND slug=? AND status IN ('published','draft')""",
+            (website["id"], website["school_id"], page_slug),
+        ).fetchone()
+    else:
+        page = connection.execute(
+            """SELECT COALESCE(published_slug,slug) AS slug,
+                      COALESCE(published_title,title) AS title,
+                      COALESCE(published_content,content) AS content,
+                      COALESCE(published_layout_json,layout_json) AS layout_json,
+                      status
+               FROM school_website_pages
+               WHERE website_id=? AND school_id=?
+                 AND COALESCE(published_slug,slug)=? AND status='published'""",
+            (website["id"], website["school_id"], page_slug),
+        ).fetchone()
     if not page or (page["status"] != "published" and not preview):
         abort(404)
     nav = connection.execute(
-        """SELECT slug,title FROM school_website_pages
+        """SELECT COALESCE(published_slug,slug) AS slug,
+                  COALESCE(published_title,title) AS title
+           FROM school_website_pages
            WHERE website_id=? AND school_id=? AND status='published'
              AND show_in_navigation=1
-           ORDER BY navigation_order,title COLLATE NOCASE""",
+           ORDER BY navigation_order,COALESCE(published_title,title) COLLATE NOCASE""",
         (website["id"], website["school_id"]),
     ).fetchall()
     theme = _clean_theme({}, website["theme_json"])
