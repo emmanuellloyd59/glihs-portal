@@ -798,9 +798,9 @@ def create_school_website_cms_blueprint(connection_factory, require_school_conte
             due = connection.execute(
                 """SELECT id FROM school_website_cms_content
                    WHERE school_id=? AND website_id=? AND state='scheduled'
-                     AND scheduled_at IS NOT NULL AND scheduled_at<=?
+                     AND scheduled_at IS NOT NULL AND datetime(scheduled_at)<=CURRENT_TIMESTAMP
                    ORDER BY scheduled_at,id""",
-                (school_id, website_id, datetime.now(timezone.utc).isoformat()),
+                (school_id, website_id),
             ).fetchall()
             ids = [int(row["id"]) for row in due]
             if ids:
@@ -818,6 +818,30 @@ def create_school_website_cms_blueprint(connection_factory, require_school_conte
         except Exception:
             connection.rollback()
             raise
+        finally:
+            connection.close()
+
+    @bp.get("/school-sites/<website_slug>/navigation/<location>")
+    def public_navigation(website_slug, location):
+        connection = connection_factory()
+        try:
+            menu = connection.execute(
+                """SELECT m.id FROM school_website_cms_menus m
+                   JOIN school_websites w ON w.id=m.website_id AND w.school_id=m.school_id
+                   JOIN schools s ON s.id=m.school_id
+                   WHERE w.slug=? AND m.location=? AND w.status='published'
+                     AND s.status='active' AND s.lifecycle_status='active'
+                   ORDER BY m.id LIMIT 1""",
+                (website_slug, location),
+            ).fetchone()
+            if menu is None:
+                abort(404)
+            items = connection.execute(
+                """SELECT label,url,position FROM school_website_cms_menu_items
+                   WHERE menu_id=? AND visible=1 ORDER BY position,id""",
+                (menu["id"],),
+            ).fetchall()
+            return jsonify(items=[dict(item) for item in items])
         finally:
             connection.close()
 
