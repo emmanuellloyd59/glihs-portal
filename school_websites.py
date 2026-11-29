@@ -191,7 +191,22 @@ def _authorize_website(connection_factory, website, school_id, permission="schoo
 
 def _clean_theme(theme, existing=None):
     result = dict(DEFAULT_THEME)
-    result.update(_json_object(existing))
+    prior = _json_object(existing)
+    for key in ("primary_color", "secondary_color", "accent_color", "background_color", "text_color"):
+        value = str(prior.get(key, "")).strip()
+        if COLOR_RE.fullmatch(value):
+            result[key] = value
+    for key in ("tagline", "footer_text"):
+        if key in prior:
+            result[key] = str(prior[key]).strip()[:240]
+    for key in ("font_family", "heading_font_family"):
+        if prior.get(key) in FONT_CHOICES:
+            result[key] = prior[key]
+    prior_logo = str(prior.get("logo_url", "")).strip()
+    if prior_logo:
+        parsed_logo = urlparse(prior_logo)
+        if parsed_logo.scheme == "https" and parsed_logo.netloc:
+            result["logo_url"] = prior_logo
     if not isinstance(theme, dict):
         return result
     for key in ("primary_color", "secondary_color"):
