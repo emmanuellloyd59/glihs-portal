@@ -960,6 +960,8 @@ loadWebsites().catch(e=>say(e.message));
             if status not in PAGE_STATES:
                 abort(400, description="Invalid page publication status.")
             unpublish = bool(data.get("unpublish", False))
+            if unpublish and bool(page["is_home"]) and website["status"] == "published":
+                abort(409, description="Unpublish the website before unpublishing its home page.")
             if status == "published" or unpublish:
                 _permission("school.publish_websites", connection_factory, school_id)
             title = str(data.get("title", page["title"])).strip()[:160]
