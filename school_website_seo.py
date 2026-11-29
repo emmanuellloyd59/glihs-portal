@@ -316,7 +316,7 @@ def create_school_website_seo_blueprint(factory, require_school_context):
             import html as html_escape
             html = response.get_data(as_text=True)
             html = re.sub(r"<title>.*?</title>", "<title>" + html_escape.escape(title) + "</title>", html, count=1, flags=re.I|re.S)
-            html = re.sub(r'<meta\\s+name=["\\']description["\\'][^>]*>', '<meta name="description" content="' + html_escape.escape(description, quote=True) + '">', html, count=1, flags=re.I)
+            html = re.sub(r'<meta name="description" content="[^"]*">', '<meta name="description" content="' + html_escape.escape(description, quote=True) + '">', html, count=1, flags=re.I)
             html = html.replace("</head>", head + "</head>", 1)
             html = html.replace("</head>", '<style>.skip-link{position:absolute;left:-9999px;top:0;background:#fff;color:#172b45;padding:.75rem;z-index:999}.skip-link:focus{left:1rem;top:1rem}</style></head>', 1)
             html = html.replace("<main>", '<a class="skip-link" href="#main-content">Skip to main content</a><main id="main-content">', 1)
