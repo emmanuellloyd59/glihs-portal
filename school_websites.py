@@ -398,7 +398,7 @@ def _public_response(connection, website, page_slug, preview=False):
     if not school:
         abort(404)
     page = connection.execute(
-        """SELECT slug,title,content,layout_json FROM school_website_pages
+        """SELECT slug,title,content,layout_json,status FROM school_website_pages
            WHERE website_id=? AND school_id=? AND slug=? AND status IN ('published','draft')""",
         (website["id"], website["school_id"], page_slug),
     ).fetchone()
@@ -652,19 +652,28 @@ loadSites();
             if not SLUG_RE.fullmatch(slug) or slug in {"api", "static", "school-websites"}:
                 abort(400, description="Choose a valid page slug.")
             content = str(data.get("content", ""))[:30000]
+            page_type = str(data.get("page_type", "text"))
+            if page_type not in {"home","about","admissions","academics","staff","news","events","contact","text"}:
+                abort(400, description="Choose a supported page template.")
+            layout = _clean_layout(data.get("layout", _starter_layout(page_type, title)))
             show = bool(data.get("show_in_navigation", True))
             order = max(0, min(int(data.get("navigation_order", 0)), 10000))
             cursor = connection.execute(
                 """INSERT INTO school_website_pages
-                   (website_id,school_id,slug,title,content,status,is_home,
+                   (website_id,school_id,slug,title,content,layout_json,status,is_home,
                     show_in_navigation,navigation_order,created_by,updated_by)
-                   VALUES(?,?,?,?,?,'draft',0,?,?,?,?)""",
-                (website_id, school_id, slug, title, content, int(show), order,
-                 current_user.id, current_user.id),
+                   VALUES(?,?,?,?,?,?,'draft',0,?,?,?,?)""",
+                (website_id, school_id, slug, title, content, json.dumps(layout),
+                 int(show), order, current_user.id, current_user.id),
             )
-            _audit(connection, school_id, website_id, "page.created", {"slug": slug})
+            page_id = cursor.lastrowid
+            snapshot = {"title": title, "slug": slug, "content": content, "status": "draft",
+                        "is_home": 0, "show_in_navigation": int(show), "navigation_order": order,
+                        "layout": layout}
+            _record_page_revision(connection, school_id, website_id, page_id, snapshot, "Page created")
+            _audit(connection, school_id, website_id, "page.created", {"slug": slug, "page_type": page_type})
             connection.commit()
-            return jsonify({"id": cursor.lastrowid, "slug": slug, "status": "draft"}), 201
+            return jsonify({"id": page_id, "slug": slug, "status": "draft"}), 201
         except Exception as exc:
             connection.rollback()
             if "UNIQUE" in str(exc).upper():
@@ -699,18 +708,29 @@ loadSites();
             if not title or not SLUG_RE.fullmatch(slug):
                 abort(400, description="Page title and slug are required.")
             content = str(data.get("content", page["content"]))[:30000]
+            layout = _clean_layout(data.get("layout", page["layout_json"] if "layout_json" in page.keys() else {}))
             show = int(bool(data.get("show_in_navigation", page["show_in_navigation"])))
             order = max(0, min(int(data.get("navigation_order", page["navigation_order"])), 10000))
             connection.execute(
-                """UPDATE school_website_pages SET title=?,slug=?,content=?,status=?,
+                """UPDATE school_website_pages SET title=?,slug=?,content=?,layout_json=?,status=?,
                    show_in_navigation=?,navigation_order=?,updated_by=?,
                    updated_at=CURRENT_TIMESTAMP WHERE id=? AND website_id=? AND school_id=?""",
-                (title, slug, content, status, show, order, current_user.id,
-                 page_id, website_id, school_id),
+                (title, slug, content, json.dumps(layout), status, show, order,
+                 current_user.id, page_id, website_id, school_id),
             )
-            _audit(connection, school_id, website_id, "page.updated", {"page_id": page_id, "status": status})
+            updated = connection.execute(
+                "SELECT * FROM school_website_pages WHERE id=? AND website_id=? AND school_id=?",
+                (page_id, website_id, school_id),
+            ).fetchone()
+            snapshot = _page_snapshot(updated)
+            version = _record_page_revision(
+                connection, school_id, website_id, page_id, snapshot,
+                "Published" if status == "published" else "Draft saved",
+            )
+            _audit(connection, school_id, website_id, "page.updated",
+                   {"page_id": page_id, "status": status, "version": version})
             connection.commit()
-            return jsonify({"id": page_id, "slug": slug, "status": status})
+            return jsonify({"id": page_id, "slug": slug, "status": status, "version": version})
         except Exception as exc:
             connection.rollback()
             if "UNIQUE" in str(exc).upper():
