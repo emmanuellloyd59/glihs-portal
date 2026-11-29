@@ -296,6 +296,8 @@ def _clean_layout(value):
                 section[field] = str(raw[field] or "").strip()[:5000]
         if "image_url" in raw:
             section["image_url"] = _safe_public_url(raw["image_url"], allow_root=False)
+        if raw.get("type") == "image" and not str(raw.get("alt", "")).strip():
+            abort(400, description="Add descriptive alternative text to each content image.")
         if "button_url" in raw:
             section["button_url"] = _safe_public_url(raw["button_url"])
         if raw.get("alignment") in {"left", "center"}:
@@ -354,7 +356,7 @@ def _starter_layout(page_type, title):
     templates = {
         "home": [{"type": "hero", "eyebrow": "Welcome", "heading": heading,
                   "body": "Discover our school, our people and the opportunities we provide.",
-                  "button_label": "Explore admissions", "button_url": "/school-sites/"}],
+                  "button_label": "Explore admissions", "button_url": "/"}],
         "about": [{"type": "text", "heading": "About our school", "body": "Share your school's story, mission and values."},
                   {"type": "feature_grid", "heading": "Our values", "items": [
                       {"title": "Excellence", "body": "A commitment to learning and growth."},
@@ -593,7 +595,7 @@ small,.muted{color:#64748b}.status{min-height:1.5rem;color:#174a7e}
 <label for="primaryColor">Primary color</label><input type="color" id="primaryColor" value="#174a7e">
 <label for="secondaryColor">Secondary color</label><input type="color" id="secondaryColor" value="#e8a838">
 <label for="accentColor">Accent color</label><input type="color" id="accentColor" value="#e8a838">
-<label for="fontFamily">Typography</label><select id="fontFamily"><option value="system">Modern system</option><option value="serif">Classic serif</option><option value="rounded">Friendly rounded</option><option value="humanist">Humanist</option></select>
+<label for="fontFamily">Body typography</label><select id="fontFamily"><option value="system">Modern system</option><option value="serif">Classic serif</option><option value="rounded">Friendly rounded</option><option value="humanist">Humanist</option></select><label for="headingFontFamily">Heading typography</label><select id="headingFontFamily"><option value="system">Modern system</option><option value="serif">Classic serif</option><option value="rounded">Friendly rounded</option><option value="humanist">Humanist</option></select><label for="logoUrl">School logo URL (HTTPS)</label><input id="logoUrl" type="url" placeholder="https://example.org/logo.png"><label for="tagline">Website tagline</label><input id="tagline" maxlength="240">
 <button id="saveTheme" class="secondary">Save theme</button>
 <hr><h3>Reusable sections</h3>
 <label for="sectionType">Choose a section</label><select id="sectionType">
@@ -624,7 +626,7 @@ academics_grid:["heading","body"],contact_card:["heading","body"]
 async function api(url,options={}){const r=await fetch(url,{...options,headers:{...headers,...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.description||d.error||"Request failed ("+r.status+")");return d}
 function say(s){$("status").textContent=s}
 async function loadWebsites(){const d=await api("/school-websites");$("websiteSelect").innerHTML="";for(const w of d.websites){const o=document.createElement("option");o.value=w.id;o.textContent=w.name+" ("+w.status+")";$("websiteSelect").append(o)}if(d.websites.length){website=Number(d.websites[0].id);await loadWebsite()}else say("Create a website in the Website Management area first.")}
-async function loadWebsite(){const d=await api("/api/school-websites/"+website);$("pageSelect").innerHTML="";for(const p of d.pages){const o=document.createElement("option");o.value=p.id;o.textContent=p.title+" ("+p.status+")";$("pageSelect").append(o)}$("primaryColor").value=(d.theme.primary_color||"#174a7e").toLowerCase();$("secondaryColor").value=(d.theme.secondary_color||"#e8a838").toLowerCase();$("accentColor").value=(d.theme.accent_color||d.theme.secondary_color||"#e8a838").toLowerCase();$("fontFamily").value=d.theme.font_family||"system";if(d.pages.length){await loadPage(Number(d.pages[0].id))}else say("Create your first page.")}
+async function loadWebsite(){const d=await api("/api/school-websites/"+website);$("pageSelect").innerHTML="";for(const p of d.pages){const o=document.createElement("option");o.value=p.id;o.textContent=p.title+" ("+p.status+")";$("pageSelect").append(o)}$("primaryColor").value=(d.theme.primary_color||"#174a7e").toLowerCase();$("secondaryColor").value=(d.theme.secondary_color||"#e8a838").toLowerCase();$("accentColor").value=(d.theme.accent_color||d.theme.secondary_color||"#e8a838").toLowerCase();$("fontFamily").value=d.theme.font_family||"system";$("headingFontFamily").value=d.theme.heading_font_family||"system";$("logoUrl").value=d.theme.logo_url||"";$("tagline").value=d.theme.tagline||"";if(d.pages.length){await loadPage(Number(d.pages[0].id))}else say("Create your first page.")}
 async function loadPage(id){const d=await api("/api/school-websites/"+website+"/pages/"+id+"/builder");page=d.page;$("pageSelect").value=page.id;$("pageTitle").value=page.title;$("pageSlug").value=page.slug;$("showInNavigation").checked=page.show_in_navigation;$("navigationOrder").value=page.navigation_order||0;layout=page.layout||{sections:[]};revisions=d.revisions||[];renderSections();renderRevisions();refreshPreview()}
 function renderSections(){const root=$("sections");root.innerHTML="";layout.sections.forEach((s,i)=>{const box=document.createElement("div");box.className="section-card";const title=document.createElement("strong");title.textContent=(i+1)+". "+s.type.replaceAll("_"," ");const detail=document.createElement("p");detail.textContent=s.heading||s.caption||"No heading yet";const edit=document.createElement("button");edit.textContent="Edit";edit.className="secondary";edit.onclick=()=>editSection(i);const up=document.createElement("button");up.textContent="↑";up.className="secondary";up.onclick=()=>moveSection(i,-1);const down=document.createElement("button");down.textContent="↓";down.className="secondary";down.onclick=()=>moveSection(i,1);const remove=document.createElement("button");remove.textContent="Remove";remove.className="danger";remove.onclick=()=>{layout.sections.splice(i,1);renderSections();refreshPreview()};box.append(title,detail,edit,up,down,remove);root.append(box)})}
 function moveSection(i,delta){const j=i+delta;if(j<0||j>=layout.sections.length)return;[layout.sections[i],layout.sections[j]]=[layout.sections[j],layout.sections[i]];renderSections();refreshPreview()}
@@ -634,7 +636,7 @@ function applySection(){const s=layout.sections[selected];for(const field of spe
 function renderRevisions(){$("revisionSelect").innerHTML="";for(const r of revisions){const o=document.createElement("option");o.value=r.id;o.textContent="Version "+r.version_number+" — "+r.label+" — "+r.created_at;$("revisionSelect").append(o)}}
 async function refreshPreview(){if(!website||!page)return;$("previewFrame").src="/api/school-websites/"+website+"/pages/"+page.id+"/preview?ts="+Date.now()}
 async function savePage(status="draft"){if(!website||!page)return;const d=await api("/api/school-websites/"+website+"/pages/"+page.id,{method:"PATCH",body:JSON.stringify({title:$("pageTitle").value,slug:$("pageSlug").value,layout,status,show_in_navigation:$("showInNavigation").checked,navigation_order:Number($("navigationOrder").value||0)})});say(status==="published"?"Page published.":"Draft saved. Version "+d.version);await loadPage(page.id)}
-async function saveTheme(){const d=await api("/api/school-websites/"+website,{method:"PATCH",body:JSON.stringify({theme:{primary_color:$("primaryColor").value,secondary_color:$("secondaryColor").value,accent_color:$("accentColor").value,font_family:$("fontFamily").value}})});say("Theme saved.");refreshPreview()}
+async function saveTheme(){const d=await api("/api/school-websites/"+website,{method:"PATCH",body:JSON.stringify({theme:{primary_color:$("primaryColor").value,secondary_color:$("secondaryColor").value,accent_color:$("accentColor").value,font_family:$("fontFamily").value,heading_font_family:$("headingFontFamily").value,logo_url:$("logoUrl").value,tagline:$("tagline").value}})});say("Theme saved.");refreshPreview()}
 async function restore(id){if(!id)return;if(!confirm("Restore this version as a new draft? The current version will remain in history."))return;const d=await api("/api/school-websites/"+website+"/pages/"+page.id+"/revisions/"+id+"/restore",{method:"POST",body:"{}"});say("Version restored as draft. New version "+d.version);await loadPage(page.id)}
 $("websiteSelect").onchange=async()=>{website=Number($("websiteSelect").value);await loadWebsite()};
 $("pageSelect").onchange=()=>loadPage(Number($("pageSelect").value));
