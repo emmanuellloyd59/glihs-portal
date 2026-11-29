@@ -11,6 +11,7 @@ class SchoolWebsiteCMSTests(PortalTestSupport, unittest.TestCase):
         super().setUp()
         connection = portal.get_db_connection()
         try:
+            connection.execute("UPDATE schools SET status='active',lifecycle_status='active' WHERE id=1")
             self.admin_id = connection.execute(
                 """INSERT INTO users(username,full_name,email,password_hash,role,status,
                    is_super_admin,school_id)
@@ -147,7 +148,10 @@ class SchoolWebsiteCMSTests(PortalTestSupport, unittest.TestCase):
             "/school-sites/cms-school-a/content/announcement/school-notice"
         )
         self.assertEqual(public_after.status_code, 200)
-        self.assertEqual(public_after.get_json()["content"]["body"], "Public notice body")
+        public_content = public_after.get_json()["content"]
+        self.assertEqual(public_content["body"], "Public notice body")
+        self.assertNotIn("school_id", public_content)
+        self.assertNotIn("owner_user_id", public_content)
 
 
 if __name__ == "__main__":

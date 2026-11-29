@@ -633,7 +633,9 @@ def create_school_website_cms_blueprint(connection_factory, require_school_conte
             if row is None:
                 abort(404)
             content = _payload(row)
-            return jsonify(content=content)
+            public_fields = ("id", "content_type", "title", "slug", "summary", "body",
+                             "metadata", "published_at")
+            return jsonify(content={key: content[key] for key in public_fields})
         finally:
             connection.close()
 
