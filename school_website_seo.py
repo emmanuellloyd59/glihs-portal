@@ -313,8 +313,10 @@ def create_school_website_seo_blueprint(factory, require_school_context):
                     ('<meta property="og:image" content="' + meta["og_image"] + '">' if meta.get("og_image") else "") +
                     '<meta name="twitter:card" content="' + meta.get("twitter_card","summary_large_image") + '">' +
                     '<script type="application/ld+json">' + json.dumps(structured).replace("</","<\\/") + '</script>')
+            import html as html_escape
             html = response.get_data(as_text=True)
-            html = re.sub(r"<title>.*?</title>", "<title>" + title.replace("<","&lt;").replace(">","&gt;") + "</title>", html, count=1, flags=re.I|re.S)
+            html = re.sub(r"<title>.*?</title>", "<title>" + html_escape.escape(title) + "</title>", html, count=1, flags=re.I|re.S)
+            html = re.sub(r'<meta\\s+name=["\\']description["\\'][^>]*>', '<meta name="description" content="' + html_escape.escape(description, quote=True) + '">', html, count=1, flags=re.I)
             html = html.replace("</head>", head + "</head>", 1)
             html = html.replace("</head>", '<style>.skip-link{position:absolute;left:-9999px;top:0;background:#fff;color:#172b45;padding:.75rem;z-index:999}.skip-link:focus{left:1rem;top:1rem}</style></head>', 1)
             html = html.replace("<main>", '<a class="skip-link" href="#main-content">Skip to main content</a><main id="main-content">', 1)
@@ -325,5 +327,13 @@ def create_school_website_seo_blueprint(factory, require_school_context):
             return response
         finally:
             db.close()
+
+    @bp.record_once
+    def exempt_public_beacon_from_csrf(state):
+        # This endpoint accepts only bounded anonymous performance metrics and
+        # contains no state-changing school/application data.
+        csrf = state.app.extensions.get("csrf")
+        if csrf:
+            csrf.exempt(performance_beacon)
 
     return bp
