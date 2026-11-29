@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from flask import Blueprint, abort, current_app, jsonify, render_template_string, request
 from flask_login import current_user, login_required
 from flask_wtf.csrf import generate_csrf
+from markupsafe import Markup
 
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -26,6 +27,11 @@ DEFAULT_THEME = {
     "logo_url": "",
     "tagline": "",
     "footer_text": "",
+    "accent_color": "#E8A838",
+    "background_color": "#F5F7FA",
+    "text_color": "#243247",
+    "font_family": "system",
+    "heading_font_family": "system",
 }
 
 
@@ -342,9 +348,9 @@ def _starter_layout(page_type, title):
     return {"sections": templates.get(page_type, [{"type": "text", "heading": heading, "body": ""}])}
 
 
-def _render_builder_sections(layout):
+def _render_builder_sections(layout, school):
     sections = _clean_layout(layout).get("sections", [])
-    return render_template_string(
+    return Markup(render_template_string(
         """{% for s in sections %}
 <section class="builder-section section-{{ s.type }} variant-{{ s.variant or 'plain' }}" aria-labelledby="section-heading-{{ loop.index }}">
 {% if s.eyebrow %}<p class="eyebrow">{{ s.eyebrow }}</p>{% endif %}
@@ -364,8 +370,8 @@ def _render_builder_sections(layout):
 {% if s.type == 'contact_card' %}<address>{% if school.contact_email %}<p>Email: <a href="mailto:{{ school.contact_email }}">{{ school.contact_email }}</a></p>{% endif %}{% if school.contact_phone %}<p>Phone: {{ school.contact_phone }}</p>{% endif %}{% if school.city or school.country_code %}<p>{{ school.city or '' }} {{ school.country_code or '' }}</p>{% endif %}</address>{% endif %}
 {% if s.button_label and s.button_url %}<p><a class="action-button" href="{{ s.button_url }}">{{ s.button_label }}</a></p>{% endif %}
 </section>{% endfor %}""",
-        sections=sections, school=None,
-    )
+        sections=sections, school=school,
+    ))
 
 
 def _page_payload(row):
@@ -379,8 +385,8 @@ def _page_payload(row):
     }
 
 
-def _public_response(connection, website, page_slug):
-    if not website or website["status"] != "published":
+def _public_response(connection, website, page_slug, preview=False):
+    if not website or (website["status"] != "published" and not preview):
         abort(404)
     school = connection.execute(
         """SELECT name,description,city,county,region,country_code,
@@ -392,11 +398,11 @@ def _public_response(connection, website, page_slug):
     if not school:
         abort(404)
     page = connection.execute(
-        """SELECT slug,title,content FROM school_website_pages
-           WHERE website_id=? AND school_id=? AND slug=? AND status='published'""",
+        """SELECT slug,title,content,layout_json FROM school_website_pages
+           WHERE website_id=? AND school_id=? AND slug=? AND status IN ('published','draft')""",
         (website["id"], website["school_id"], page_slug),
     ).fetchone()
-    if not page:
+    if not page or (page["status"] != "published" and not preview):
         abort(404)
     nav = connection.execute(
         """SELECT slug,title FROM school_website_pages
@@ -406,30 +412,54 @@ def _public_response(connection, website, page_slug):
         (website["id"], website["school_id"]),
     ).fetchall()
     theme = _clean_theme({}, website["theme_json"])
-    # Jinja auto-escapes the page title, plain-text content and profile fields.
+    layout = _clean_layout(page["layout_json"])
+    sections_html = _render_builder_sections(layout, school)
+    if not layout["sections"]:
+        sections_html = Markup(render_template_string(
+            "<section class='builder-section'><h2>{{ title }}</h2><p>{{ content }}</p></section>",
+            title=page["title"], content=page["content"],
+        ))
+    font = FONT_CHOICES[theme.get("font_family", "system")]
+    heading_font = FONT_CHOICES[theme.get("heading_font_family", "system")]
     return render_template_string(
         """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ page.title }} | {{ school.name }}</title>
 <meta name="description" content="{{ school.description or theme.tagline }}">
 <style>
-:root{--primary:{{ theme.primary_color }};--secondary:{{ theme.secondary_color }}}
-*{box-sizing:border-box}body{margin:0;font:16px/1.65 system-ui,sans-serif;color:#243247;background:#f5f7fa}
+:root{--primary:{{ theme.primary_color }};--secondary:{{ theme.secondary_color }};--accent:{{ theme.accent_color }};--background:{{ theme.background_color }};--ink:{{ theme.text_color }};--body-font:{{ font }};--heading-font:{{ heading_font }}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font:16px/1.65 var(--body-font);color:var(--ink);background:var(--background)}
+a{color:var(--primary);text-underline-offset:3px}a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 header{background:var(--primary);color:white;padding:1.4rem max(5vw,1rem)}
-header img{max-height:64px;max-width:180px;object-fit:contain}header h1{margin:.4rem 0}
+header img{max-height:64px;max-width:180px;object-fit:contain}header h1,h2,h3{font-family:var(--heading-font);line-height:1.2}
+header h1{margin:.4rem 0}
 nav{display:flex;flex-wrap:wrap;gap:1rem;padding:1rem max(5vw,1rem);background:white}
 nav a{color:var(--primary);font-weight:600;text-decoration:none}
-main{max-width:900px;margin:2rem auto;padding:2rem;background:white;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+main{max-width:1120px;margin:2rem auto;padding:clamp(1rem,4vw,2rem);background:white;border-radius:12px;overflow-wrap:anywhere}
+.builder-section{padding:clamp(1rem,3vw,2.5rem);margin:0 0 1.25rem;border-radius:12px}
+.builder-section:last-child{margin-bottom:0}.variant-soft{background:#f1f5f9}.variant-accent{background:color-mix(in srgb,var(--accent) 16%,white)}.variant-dark{background:#172b45;color:white}
+.section-hero{text-align:center;background:var(--primary);color:white}.section-hero a{color:white}
+.eyebrow,.date{font-size:.9rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.section-body{max-width:72ch}.section-hero .section-body{margin-inline:auto}
+.content-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:1rem;margin-top:1.2rem}
+.content-card{padding:1rem;border:1px solid #dbe2ea;border-radius:10px;background:white;color:#243247}
+.content-card img,figure img,.hero-image{width:100%;height:auto;max-height:420px;object-fit:cover;border-radius:8px}
+figure{margin:1rem 0}figcaption,.muted{color:#64748b}
+.action-button{display:inline-block;padding:.75rem 1.1rem;background:var(--secondary);color:#172b45;text-decoration:none;border-radius:8px;font-weight:700}
 footer{text-align:center;padding:2rem;color:#667085;border-top:3px solid var(--secondary)}
+@media(max-width:600px){nav{gap:.65rem}nav a{padding:.25rem 0}main{margin:0;border-radius:0}.builder-section{padding:1rem}.content-grid{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style></head><body>
 <header>{% if theme.logo_url %}<img src="{{ theme.logo_url }}" alt="{{ school.name }} logo">{% endif %}
 <h1>{{ school.name }}</h1>{% if theme.tagline %}<p>{{ theme.tagline }}</p>{% endif %}</header>
 <nav aria-label="Main navigation">{% for item in nav %}<a href="{{ url_for('school_websites.public_site_page', website_slug=website.slug, page_slug=item.slug) }}">{{ item.title }}</a>{% endfor %}</nav>
-<main><h2>{{ page.title }}</h2><div>{{ page.content }}</div></main>
+<main>{{ sections_html }}</main>
 <footer>{{ theme.footer_text or school.name }}{% if school.city or school.country_code %} · {{ school.city or '' }} {{ school.country_code or '' }}{% endif %}
-{% if school.contact_email %} · {{ school.contact_email }}{% endif %}</footer>
+{% if school.contact_email %} · <a href="mailto:{{ school.contact_email }}">{{ school.contact_email }}</a>{% endif %}
+{% if preview %}<p><strong>Preview only — not publicly published</strong></p>{% endif %}</footer>
 </body></html>""",
         website=website, school=school, page=page, nav=nav, theme=theme,
+        sections_html=sections_html, font=font, heading_font=heading_font, preview=preview,
     )
 
 
