@@ -138,6 +138,9 @@ def initialize_school_website_schema(connection_factory):
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_website_pages_published_slug ON school_website_pages(website_id,school_id,published_slug,status)"
         )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_website_pages_published_slug ON school_website_pages(website_id,published_slug) WHERE published_slug IS NOT NULL"
+        )
         connection.commit()
     except Exception:
         connection.rollback()
@@ -544,7 +547,7 @@ const csrfToken={{ csrf|tojson }};
 const headers={"Content-Type":"application/json","X-CSRFToken":csrfToken};
 const msg=document.getElementById("message");
 async function api(url,options={}){const r=await fetch(url,{...options,headers:{...headers,...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.description||d.error||"Request failed ("+r.status+")");return d}
-async function loadSites(){try{const d=await api("/school-websites");const box=document.getElementById("sites"),sel=document.getElementById("siteChoice");box.innerHTML="";sel.innerHTML='<option value="">Choose a website</option>';for(const w of d.websites){const o=document.createElement("option");o.value=w.id;o.textContent=w.name+" ("+w.status+")";sel.append(o);const div=document.createElement("div");div.className="site";const title=document.createElement("strong");title.textContent=w.name+" — "+w.status;const detail=document.createElement("p");detail.textContent="/school-sites/"+w.slug+" · "+w.page_count+" page(s)";const pub=document.createElement("button");pub.textContent=w.status==="published"?"Unpublish website":"Publish website";pub.onclick=async()=>{try{await api("/api/school-websites/"+w.id+"/"+(w.status==="published"?"unpublish":"publish"),{method:"POST",body:"{}"});await loadSites();msg.textContent="Website status updated."}catch(e){msg.textContent=e.message}};div.append(title,detail,pub);const pageList=document.createElement("div");pageList.className="muted";const websiteDetail=await api("/api/school-websites/"+w.id);for(const pg of websiteDetail.pages){const line=document.createElement("div");line.textContent=pg.title+" ("+pg.status+") ";const pageButton=document.createElement("button");pageButton.textContent=pg.status==="published"?"Unpublish page":"Publish page";pageButton.onclick=async()=>{try{await api("/api/school-websites/"+w.id+"/pages/"+pg.id,{method:"PATCH",body:JSON.stringify({status:pg.status==="published"?"draft":"published"})});await loadSites();msg.textContent="Page status updated."}catch(e){msg.textContent=e.message}};line.append(pageButton);pageList.append(line)}div.append(pageList);box.append(div)}if(!d.websites.length)box.textContent="No websites created yet."}catch(e){msg.textContent=e.message}}
+async function loadSites(){try{const d=await api("/school-websites");const box=document.getElementById("sites"),sel=document.getElementById("siteChoice");box.innerHTML="";sel.innerHTML='<option value="">Choose a website</option>';for(const w of d.websites){const o=document.createElement("option");o.value=w.id;o.textContent=w.name+" ("+w.status+")";sel.append(o);const div=document.createElement("div");div.className="site";const title=document.createElement("strong");title.textContent=w.name+" — "+w.status;const detail=document.createElement("p");detail.textContent="/school-sites/"+w.slug+" · "+w.page_count+" page(s)";const pub=document.createElement("button");pub.textContent=w.status==="published"?"Unpublish website":"Publish website";pub.onclick=async()=>{try{await api("/api/school-websites/"+w.id+"/"+(w.status==="published"?"unpublish":"publish"),{method:"POST",body:"{}"});await loadSites();msg.textContent="Website status updated."}catch(e){msg.textContent=e.message}};div.append(title,detail,pub);const pageList=document.createElement("div");pageList.className="muted";const websiteDetail=await api("/api/school-websites/"+w.id);for(const pg of websiteDetail.pages){const line=document.createElement("div");line.textContent=pg.title+" ("+pg.status+") ";const pageButton=document.createElement("button");pageButton.textContent=pg.status==="published"?"Unpublish page":"Publish page";pageButton.onclick=async()=>{try{await api("/api/school-websites/"+w.id+"/pages/"+pg.id,{method:"PATCH",body:JSON.stringify(pg.status==="published"?{status:"draft",unpublish:true}:{status:"published"})});await loadSites();msg.textContent="Page status updated."}catch(e){msg.textContent=e.message}};line.append(pageButton);pageList.append(line)}div.append(pageList);box.append(div)}if(!d.websites.length)box.textContent="No websites created yet."}catch(e){msg.textContent=e.message}}
 document.getElementById("createSite").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api("/api/school-websites",{method:"POST",body:JSON.stringify({name:f.get("name"),slug:f.get("slug")})});e.target.reset();await loadSites();msg.textContent="Website created as a draft."}catch(x){msg.textContent=x.message}};
 document.getElementById("createPage").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),id=document.getElementById("siteChoice").value;if(!id){msg.textContent="Choose a website first.";return}try{await api("/api/school-websites/"+id+"/pages",{method:"POST",body:JSON.stringify({title:f.get("title"),slug:f.get("slug"),content:f.get("content"),show_in_navigation:f.has("navigation")})});e.target.reset();await loadSites();msg.textContent="Draft page created."}catch(x){msg.textContent=x.message}};
 loadSites();
@@ -707,11 +710,16 @@ loadWebsites().catch(e=>say(e.message));
             slug = str(snapshot.get("slug", "restored-page"))[:80]
             if not SLUG_RE.fullmatch(slug):
                 abort(400, description="The saved page URL is invalid.")
+            existing_page = connection.execute(
+                "SELECT status FROM school_website_pages WHERE id=? AND website_id=? AND school_id=?",
+                (page_id, website_id, school_id),
+            ).fetchone()
             connection.execute(
                 """UPDATE school_website_pages SET title=?,slug=?,content=?,layout_json=?,
-                   status='draft',show_in_navigation=?,navigation_order=?,updated_by=?,
+                   status=?,show_in_navigation=?,navigation_order=?,updated_by=?,
                    updated_at=CURRENT_TIMESTAMP WHERE id=? AND website_id=? AND school_id=?""",
                 (title, slug, str(snapshot.get("content", ""))[:30000], json.dumps(layout),
+                 existing_page["status"],
                  int(bool(snapshot.get("show_in_navigation", True))),
                  int(snapshot.get("navigation_order", 0)), current_user.id,
                  page_id, website_id, school_id),
@@ -929,7 +937,8 @@ loadWebsites().catch(e=>say(e.message));
             status = str(data.get("status", page["status"]))
             if status not in PAGE_STATES:
                 abort(400, description="Invalid page publication status.")
-            if status == "published":
+            unpublish = bool(data.get("unpublish", False))
+            if status == "published" or unpublish:
                 _permission("school.publish_websites", connection_factory, school_id)
             title = str(data.get("title", page["title"])).strip()[:160]
             slug = str(data.get("slug", page["slug"])).strip().lower()
@@ -939,13 +948,35 @@ loadWebsites().catch(e=>say(e.message));
             layout = _clean_layout(data.get("layout", page["layout_json"] if "layout_json" in page.keys() else {}))
             show = int(bool(data.get("show_in_navigation", page["show_in_navigation"])))
             order = max(0, min(int(data.get("navigation_order", page["navigation_order"])), 10000))
-            connection.execute(
-                """UPDATE school_website_pages SET title=?,slug=?,content=?,layout_json=?,status=?,
-                   show_in_navigation=?,navigation_order=?,updated_by=?,
-                   updated_at=CURRENT_TIMESTAMP WHERE id=? AND website_id=? AND school_id=?""",
-                (title, slug, content, json.dumps(layout), status, show, order,
-                 current_user.id, page_id, website_id, school_id),
+            live_status = "draft" if unpublish else (
+                "published" if status == "published" else page["status"]
             )
+            if status == "published":
+                connection.execute(
+                    """UPDATE school_website_pages SET title=?,slug=?,content=?,layout_json=?,status=?,
+                       published_slug=?,published_title=?,published_content=?,published_layout_json=?,
+                       show_in_navigation=?,navigation_order=?,updated_by=?,updated_at=CURRENT_TIMESTAMP
+                       WHERE id=? AND website_id=? AND school_id=?""",
+                    (title, slug, content, json.dumps(layout), live_status, slug, title, content,
+                     json.dumps(layout), show, order, current_user.id, page_id, website_id, school_id),
+                )
+            elif unpublish:
+                connection.execute(
+                    """UPDATE school_website_pages SET title=?,slug=?,content=?,layout_json=?,status='draft',
+                       published_slug=NULL,published_title=NULL,published_content=NULL,published_layout_json=NULL,
+                       show_in_navigation=?,navigation_order=?,updated_by=?,updated_at=CURRENT_TIMESTAMP
+                       WHERE id=? AND website_id=? AND school_id=?""",
+                    (title, slug, content, json.dumps(layout), show, order, current_user.id,
+                     page_id, website_id, school_id),
+                )
+            else:
+                connection.execute(
+                    """UPDATE school_website_pages SET title=?,slug=?,content=?,layout_json=?,status=?,
+                       show_in_navigation=?,navigation_order=?,updated_by=?,updated_at=CURRENT_TIMESTAMP
+                       WHERE id=? AND website_id=? AND school_id=?""",
+                    (title, slug, content, json.dumps(layout), live_status, show, order,
+                     current_user.id, page_id, website_id, school_id),
+                )
             updated = connection.execute(
                 "SELECT * FROM school_website_pages WHERE id=? AND website_id=? AND school_id=?",
                 (page_id, website_id, school_id),
