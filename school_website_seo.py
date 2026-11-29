@@ -188,7 +188,7 @@ def create_school_website_seo_blueprint(factory, require_school_context):
             if not site:
                 abort(404)
             policy = _obj(site["seo_json"]).get("robots", "index,follow")
-            rule = "Disallow: /" if policy.startswith("noindex") else "Allow: /"
+            rule = "Allow: /"  # Crawlers must fetch pages to observe the noindex meta directive.
             response = make_response("User-agent: *\n" + rule + "\nSitemap: " + request.url_root.rstrip("/") + "/school-sites/" + slug + "/sitemap.xml\n")
             response.headers["Content-Type"] = "text/plain; charset=utf-8"
             response.headers["Cache-Control"] = "public, max-age=300"
@@ -280,8 +280,11 @@ def create_school_website_seo_blueprint(factory, require_school_context):
             return response
         db = factory()
         try:
-            row = db.execute("""SELECT w.*,p.*,s.name school_name,s.description school_description,
-                s.city,s.country_code,s.contact_email,s.contact_phone
+            row = db.execute("""SELECT w.id website_id,w.school_id,w.slug website_slug,w.seo_json website_seo_json,
+                p.id page_id,COALESCE(p.published_slug,p.slug) page_slug,
+                COALESCE(p.published_title,p.title) page_title,p.seo_json page_seo_json,
+                s.name school_name,s.description school_description,s.city,s.country_code,
+                s.contact_email,s.contact_phone
                 FROM school_websites w JOIN school_website_pages p ON p.website_id=w.id AND p.school_id=w.school_id
                 JOIN schools s ON s.id=w.school_id
                 WHERE w.slug=? AND w.status='published' AND p.status='published'
@@ -289,16 +292,11 @@ def create_school_website_seo_blueprint(factory, require_school_context):
                 (slug, page_slug)).fetchone()
             if not row:
                 return response
-            site_meta = _obj(row["seo_json"])
-            page_meta = _obj(row["seo_json"])
-            # Page overrides are stored in a separate column alias to avoid key collision.
-            page_row = db.execute("SELECT seo_json FROM school_website_pages WHERE id=? AND website_id=? AND school_id=?",
-                                  (row["id"], row["id"], row["school_id"])).fetchone()
-            if page_row:
-                page_meta = _obj(page_row["seo_json"])
+            site_meta = _obj(row["website_seo_json"])
+            page_meta = _obj(row["page_seo_json"])
             meta = {**site_meta, **page_meta}
             canonical = meta.get("canonical_url") or request.base_url
-            title = meta.get("title") or (row["title"] + " | " + row["school_name"])
+            title = meta.get("title") or (row["page_title"] + " | " + row["school_name"])
             description = meta.get("description") or row["school_description"] or ""
             policy = meta.get("robots", "index,follow")
             structured = {"@context":"https://schema.org","@type":"School","name":row["school_name"],"url":canonical,"description":description}
@@ -318,6 +316,7 @@ def create_school_website_seo_blueprint(factory, require_school_context):
             html = response.get_data(as_text=True)
             html = re.sub(r"<title>.*?</title>", "<title>" + title.replace("<","&lt;").replace(">","&gt;") + "</title>", html, count=1, flags=re.I|re.S)
             html = html.replace("</head>", head + "</head>", 1)
+            html = html.replace("</head>", '<style>.skip-link{position:absolute;left:-9999px;top:0;background:#fff;color:#172b45;padding:.75rem;z-index:999}.skip-link:focus{left:1rem;top:1rem}</style></head>', 1)
             html = html.replace("<main>", '<a class="skip-link" href="#main-content">Skip to main content</a><main id="main-content">', 1)
             html = html.replace("</body>", '<script>try{let lcp=0,cls=0,inp=0;new PerformanceObserver(x=>{for(const e of x.getEntries())if(!e.hadRecentInput)cls+=e.value}).observe({type:"layout-shift",buffered:true});new PerformanceObserver(x=>{for(const e of x.getEntries())lcp=e.startTime}).observe({type:"largest-contentful-paint",buffered:true});new PerformanceObserver(x=>{for(const e of x.getEntries())inp=Math.max(inp,e.duration)}).observe({type:"event",buffered:true,durationThreshold:40});addEventListener("pagehide",()=>navigator.sendBeacon("/school-sites/' + slug + '/performance?path="+encodeURIComponent(location.pathname),new Blob([JSON.stringify({lcp_ms:lcp,cls:cls,inp_ms:inp})],{type:"application/json"})));}catch(e){}</script></body>', 1)
             response.set_data(html)
