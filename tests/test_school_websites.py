@@ -187,6 +187,27 @@ class SchoolWebsiteTests(unittest.TestCase):
         response = self.client.get("/about", base_url="https://pending.school-a.example")
         self.assertEqual(response.status_code, 404)
 
+    def test_draft_edits_do_not_replace_the_live_published_page(self):
+        connection = portal.get_db_connection()
+        try:
+            connection.execute(
+                """UPDATE school_website_pages SET slug='draft-home',title='Draft title',
+                   content='Draft-only text',published_slug='home',published_title='Live home',
+                   published_content='Published version remains live',published_layout_json='{}'
+                   WHERE website_id=? AND slug='home'""",
+                (self.site_a,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        live = self.client.get("/school-sites/school-a-site/home")
+        self.assertEqual(live.status_code, 200)
+        self.assertIn(b"Published version remains live", live.data)
+        self.assertIn(b"Live home", live.data)
+        self.assertNotIn(b"Draft-only text", live.data)
+        draft_slug = self.client.get("/school-sites/school-a-site/draft-home")
+        self.assertEqual(draft_slug.status_code, 404)
+
     def test_visual_layout_renders_safe_sections_on_public_site(self):
         connection = portal.get_db_connection()
         try:
