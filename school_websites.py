@@ -101,7 +101,26 @@ def initialize_school_website_schema(connection_factory):
         );
         CREATE INDEX IF NOT EXISTS idx_website_audit_tenant
             ON school_website_audit(school_id,website_id,created_at);
+        CREATE TABLE IF NOT EXISTS school_website_page_revisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            school_id INTEGER NOT NULL,
+            website_id INTEGER NOT NULL,
+            page_id INTEGER NOT NULL,
+            version_number INTEGER NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            created_by INTEGER REFERENCES users(id),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(school_id,website_id) REFERENCES school_websites(school_id,id),
+            FOREIGN KEY(website_id,page_id) REFERENCES school_website_pages(website_id,id),
+            UNIQUE(page_id,version_number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_website_revisions_page
+            ON school_website_page_revisions(school_id,website_id,page_id,version_number DESC);
         """)
+        page_columns = {row["name"] for row in connection.execute("PRAGMA table_info(school_website_pages)").fetchall()}
+        if "layout_json" not in page_columns:
+            connection.execute("ALTER TABLE school_website_pages ADD COLUMN layout_json TEXT NOT NULL DEFAULT '{}'")
         connection.commit()
     except Exception:
         connection.rollback()
@@ -185,7 +204,168 @@ def _clean_theme(theme, existing=None):
     for key in ("tagline", "footer_text"):
         if key in theme:
             result[key] = str(theme[key]).strip()[:240]
+    for key in ("accent_color", "background_color", "text_color"):
+        if key in theme:
+            value = str(theme[key]).strip()
+            if not COLOR_RE.fullmatch(value):
+                abort(400, description="Theme colors must be six-digit hexadecimal colors.")
+            result[key] = value
+    for key in ("font_family", "heading_font_family"):
+        if key in theme:
+            value = str(theme[key]).strip()
+            if value not in FONT_CHOICES:
+                abort(400, description="Choose a supported typography preset.")
+            result[key] = value
     return result
+
+
+
+SECTION_TYPES = {
+    "hero", "text", "feature_grid", "image", "cta", "staff_directory",
+    "news_list", "events_list", "admissions_steps", "academics_grid", "contact_card",
+}
+FONT_CHOICES = {
+    "system": "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    "serif": "Georgia, 'Times New Roman', serif",
+    "rounded": "'Trebuchet MS', Arial, sans-serif",
+    "humanist": "'Segoe UI', Tahoma, sans-serif",
+}
+
+
+def _safe_public_url(value, allow_root=True):
+    value = str(value or "").strip()[:1000]
+    if not value:
+        return ""
+    parsed = urlparse(value)
+    if parsed.scheme == "https" and parsed.netloc:
+        return value
+    if allow_root and value.startswith("/") and not value.startswith("//"):
+        return value
+    abort(400, description="Links and images must use HTTPS or a safe site-relative path.")
+
+
+def _clean_layout(value):
+    """Validate a bounded declarative page tree; never accept executable markup."""
+    layout = _json_object(value)
+    sections = layout.get("sections", [])
+    if not isinstance(sections, list) or len(sections) > 30:
+        abort(400, description="A page can contain up to 30 visual sections.")
+    cleaned = []
+    text_fields = ("eyebrow", "heading", "body", "button_label", "caption", "alt")
+    for raw in sections:
+        if not isinstance(raw, dict) or raw.get("type") not in SECTION_TYPES:
+            abort(400, description="Choose a supported website section.")
+        section = {"type": raw["type"]}
+        for field in text_fields:
+            if field in raw:
+                section[field] = str(raw[field] or "").strip()[:5000]
+        if "image_url" in raw:
+            section["image_url"] = _safe_public_url(raw["image_url"], allow_root=False)
+        if "button_url" in raw:
+            section["button_url"] = _safe_public_url(raw["button_url"])
+        if raw.get("alignment") in {"left", "center"}:
+            section["alignment"] = raw["alignment"]
+        if raw.get("variant") in {"plain", "soft", "accent", "dark"}:
+            section["variant"] = raw["variant"]
+        items = raw.get("items", [])
+        if not isinstance(items, list) or len(items) > 12:
+            abort(400, description="Each section can contain up to 12 items.")
+        safe_items = []
+        for item in items:
+            if not isinstance(item, dict):
+                abort(400, description="Section items must be structured content.")
+            entry = {}
+            for key in ("title", "subtitle", "body", "date", "role", "name"):
+                if key in item:
+                    entry[key] = str(item[key] or "").strip()[:1000]
+            for key in ("url", "image_url"):
+                if key in item:
+                    entry[key] = _safe_public_url(item[key], allow_root=(key == "url"))
+            safe_items.append(entry)
+        if items:
+            section["items"] = safe_items
+        cleaned.append(section)
+    return {"sections": cleaned}
+
+
+def _page_snapshot(row):
+    return {
+        "title": row["title"], "slug": row["slug"], "content": row["content"],
+        "status": row["status"], "is_home": int(row["is_home"]),
+        "show_in_navigation": int(row["show_in_navigation"]),
+        "navigation_order": int(row["navigation_order"]),
+        "layout": _clean_layout(row["layout_json"] if "layout_json" in row.keys() else {}),
+    }
+
+
+def _record_page_revision(connection, school_id, website_id, page_id, snapshot, label=""):
+    current = connection.execute(
+        "SELECT COALESCE(MAX(version_number),0) AS version FROM school_website_page_revisions WHERE page_id=? AND school_id=?",
+        (page_id, school_id),
+    ).fetchone()["version"]
+    version = int(current) + 1
+    connection.execute(
+        """INSERT INTO school_website_page_revisions
+           (school_id,website_id,page_id,version_number,snapshot_json,label,created_by)
+           VALUES(?,?,?,?,?,?,?)""",
+        (school_id, website_id, page_id, version,
+         json.dumps(snapshot, sort_keys=True), str(label or "")[:160], current_user.id),
+    )
+    return version
+
+
+def _starter_layout(page_type, title):
+    heading = str(title or "Welcome")[:160]
+    templates = {
+        "home": [{"type": "hero", "eyebrow": "Welcome", "heading": heading,
+                  "body": "Discover our school, our people and the opportunities we provide.",
+                  "button_label": "Explore admissions", "button_url": "/school-sites/"}],
+        "about": [{"type": "text", "heading": "About our school", "body": "Share your school's story, mission and values."},
+                  {"type": "feature_grid", "heading": "Our values", "items": [
+                      {"title": "Excellence", "body": "A commitment to learning and growth."},
+                      {"title": "Community", "body": "Working together with families."}]}],
+        "admissions": [{"type": "hero", "heading": "Admissions", "body": "Learn how to join our school."},
+                       {"type": "admissions_steps", "heading": "How to apply", "items": [
+                           {"title": "Enquire", "body": "Contact our admissions team."},
+                           {"title": "Apply", "body": "Submit the required application information."},
+                           {"title": "Visit", "body": "Arrange a school visit."}]}],
+        "academics": [{"type": "text", "heading": "Academics", "body": "Describe your curriculum and learning approach."},
+                      {"type": "academics_grid", "heading": "Learning areas", "items": [
+                          {"title": "Early years", "body": "Foundational learning."},
+                          {"title": "Primary", "body": "Core skills and discovery."},
+                          {"title": "Secondary", "body": "Deeper subject learning."}]}],
+        "staff": [{"type": "staff_directory", "heading": "Meet our staff", "body": "Add staff members approved for public display.", "items": []}],
+        "news": [{"type": "news_list", "heading": "School news", "items": []}],
+        "events": [{"type": "events_list", "heading": "Upcoming events", "items": []}],
+        "contact": [{"type": "contact_card", "heading": "Contact our school", "body": "We would be happy to hear from you."}],
+    }
+    return {"sections": templates.get(page_type, [{"type": "text", "heading": heading, "body": ""}])}
+
+
+def _render_builder_sections(layout):
+    sections = _clean_layout(layout).get("sections", [])
+    return render_template_string(
+        """{% for s in sections %}
+<section class="builder-section section-{{ s.type }} variant-{{ s.variant or 'plain' }}" aria-labelledby="section-heading-{{ loop.index }}">
+{% if s.eyebrow %}<p class="eyebrow">{{ s.eyebrow }}</p>{% endif %}
+{% if s.heading %}<h2 id="section-heading-{{ loop.index }}">{{ s.heading }}</h2>{% endif %}
+{% if s.body %}<p class="section-body">{{ s.body }}</p>{% endif %}
+{% if s.type == 'image' and s.image_url %}<figure><img src="{{ s.image_url }}" alt="{{ s.alt or s.caption or '' }}" loading="lazy">{% if s.caption %}<figcaption>{{ s.caption }}</figcaption>{% endif %}</figure>{% endif %}
+{% if s.type == 'hero' and s.image_url %}<img class="hero-image" src="{{ s.image_url }}" alt="{{ s.alt or '' }}" loading="lazy">{% endif %}
+{% if s.type in ['feature_grid','staff_directory','news_list','events_list','admissions_steps','academics_grid'] %}
+<div class="content-grid">{% for item in s.items or [] %}<article class="content-card">
+{% if item.image_url %}<img src="{{ item.image_url }}" alt="" loading="lazy">{% endif %}
+{% if item.date %}<p class="date">{{ item.date }}</p>{% endif %}
+{% if item.title or item.name %}<h3>{{ item.title or item.name }}</h3>{% endif %}
+{% if item.subtitle or item.role %}<p class="muted">{{ item.subtitle or item.role }}</p>{% endif %}
+{% if item.body %}<p>{{ item.body }}</p>{% endif %}
+{% if item.url %}<a href="{{ item.url }}">Read more</a>{% endif %}
+</article>{% endfor %}</div>{% endif %}
+{% if s.type == 'contact_card' %}<address>{% if school.contact_email %}<p>Email: <a href="mailto:{{ school.contact_email }}">{{ school.contact_email }}</a></p>{% endif %}{% if school.contact_phone %}<p>Phone: {{ school.contact_phone }}</p>{% endif %}{% if school.city or school.country_code %}<p>{{ school.city or '' }} {{ school.country_code or '' }}</p>{% endif %}</address>{% endif %}
+{% if s.button_label and s.button_url %}<p><a class="action-button" href="{{ s.button_url }}">{{ s.button_label }}</a></p>{% endif %}
+</section>{% endfor %}""",
+        sections=sections, school=None,
+    )
 
 
 def _page_payload(row):
@@ -195,6 +375,7 @@ def _page_payload(row):
         "is_home": bool(row["is_home"]),
         "show_in_navigation": bool(row["show_in_navigation"]),
         "navigation_order": row["navigation_order"],
+        "layout": _clean_layout(row["layout_json"] if "layout_json" in row.keys() else {}),
     }
 
 
