@@ -3173,5 +3173,16 @@ app.register_blueprint(
     create_school_website_blueprint(get_db_connection, require_school_context, _is_platform_owner)
 )
 
+# Reusable admissions and public engagement for each published school website.
+# Applicant data/documents remain in a separate tenant-scoped private subsystem.
+from school_admissions import (
+    create_school_admissions_blueprint,
+    initialize_school_admissions_schema,
+)
+initialize_school_admissions_schema(get_db_connection)
+app.register_blueprint(create_school_admissions_blueprint(
+    get_db_connection, require_school_context, INSTANCE_DIR, app.config["SECRET_KEY"]
+))
+
 if __name__ == "__main__":
     app.run(port=5000, debug=False)
