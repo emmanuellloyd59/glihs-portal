@@ -315,6 +315,8 @@ def create_school_website_seo_blueprint(factory, require_school_context):
                     '<script type="application/ld+json">' + json.dumps(structured).replace("</","<\\/") + '</script>')
             import html as html_escape
             html = response.get_data(as_text=True)
+            locale = meta.get("locale", "en")
+            html = re.sub(r'<html lang="[^"]*"', '<html lang="' + locale + '"', html, count=1, flags=re.I)
             html = re.sub(r"<title>.*?</title>", "<title>" + html_escape.escape(title) + "</title>", html, count=1, flags=re.I|re.S)
             html = re.sub(r'<meta name="description" content="[^"]*">', '<meta name="description" content="' + html_escape.escape(description, quote=True) + '">', html, count=1, flags=re.I)
             html = html.replace("</head>", head + "</head>", 1)
