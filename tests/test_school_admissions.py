@@ -216,6 +216,11 @@ class SchoolAdmissionsLifecycleTests(PortalTestSupport, unittest.TestCase):
             json={"state": "accepted", "reason": "Admission approved."},
         )
         self.assertEqual(decision.status_code, 200)
+        final_decision_change = self.client.patch(
+            f"/api/school-websites/{self.website_a}/admissions/applications/{application['id']}/decision",
+            json={"state": "rejected", "reason": "Attempted conflicting final decision."},
+        )
+        self.assertEqual(final_decision_change.status_code, 409)
         self.client.post("/logout")
 
         final_tracking = self.client.post(

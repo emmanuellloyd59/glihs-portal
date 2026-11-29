@@ -291,7 +291,9 @@ def _validate_config(data):
         key = str(item.get("key", "")).strip()
         label = str(item.get("label", "")).strip()[:100]
         field_type = str(item.get("type", "text")).strip()
-        if not FIELD_KEY_RE.fullmatch(key) or key in seen or not label or field_type not in allowed_types:
+        if (not FIELD_KEY_RE.fullmatch(key) or key in seen
+                or key in {"csrf_token", "website_url", "consent", "answers", "tracking_token", "reference"}
+                or not label or field_type not in allowed_types):
             abort(400, description="Application field keys, labels or types are invalid.")
         seen.add(key)
         field = {"key": key, "label": label, "type": field_type,
@@ -308,6 +310,10 @@ def _validate_config(data):
         if required not in seen:
             abort(400, description=f"The {required} field must be included.")
         next(field for field in normalized if field["key"] == required)["required"] = True
+    if any(period["academic_year"] for period in normalized_periods):
+        if "academic_year" not in seen:
+            abort(400, description="Add an academic_year field when periods are tied to academic years.")
+        next(field for field in normalized if field["key"] == "academic_year")["required"] = True
     consent_text = str(data.get("consent_text", "")).strip()[:1000]
     if len(consent_text) < 10:
         abort(400, description="Provide a clear consent statement of at least 10 characters.")
@@ -363,13 +369,20 @@ def _answers(data, config):
             abort(400, description=f"{field['label']} is too long.")
         if field.get("required") and not value:
             abort(400, description=f"{field['label']} is required.")
-        if field["type"] == "email" and value and not EMAIL_RE.fullmatch(value):
+        if (field["type"] == "email" or key == "email") and value and not EMAIL_RE.fullmatch(value):
             abort(400, description=f"{field['label']} is not a valid email address.")
+        if field["type"] == "date" and value:
+            try:
+                datetime.strptime(value, "%Y-%m-%d")
+            except ValueError:
+                abort(400, description=f"{field['label']} must be a valid date.")
         if field["type"] == "select" and value and value not in field.get("options", []):
             abort(400, description=f"Choose a valid option for {field['label']}.")
         values[key] = value
     if not values.get("full_name") or not values.get("email") or not values.get("grade_applying"):
         abort(400, description="Applicant name, email and grade applying for are required.")
+    if not EMAIL_RE.fullmatch(values["email"]):
+        abort(400, description="Applicant email address is invalid.")
     periods = config.get("periods") or []
     if periods:
         active_years = {period["academic_year"] for period in _active_periods(config)
@@ -919,6 +932,8 @@ document.getElementById('tracking-form').addEventListener('submit',async event=>
             ).fetchone()
             if application is None:
                 abort(404)
+            if application["state"] in {"accepted", "waitlisted", "rejected", "withdrawn"}:
+                abort(409, description="A final admissions decision cannot be changed through this endpoint.")
             if assigned_to is not None:
                 if not isinstance(assigned_to, int):
                     abort(400, description="Assigned staff member ID must be an integer.")
