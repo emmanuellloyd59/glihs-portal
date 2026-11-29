@@ -423,7 +423,7 @@ def _page_payload(row):
     }
 
 
-def _public_response(connection, website, page_slug, preview=False):
+def _public_response(connection, website, page_slug, preview=False, draft_override=None):
     if not website or (website["status"] != "published" and not preview):
         abort(404)
     school = connection.execute(
@@ -455,6 +455,9 @@ def _public_response(connection, website, page_slug, preview=False):
         ).fetchone()
     if not page or (page["status"] != "published" and not preview):
         abort(404)
+    if preview and draft_override:
+        page = dict(page)
+        page.update(draft_override)
     nav = connection.execute(
         """SELECT COALESCE(published_slug,slug) AS slug,
                   COALESCE(published_title,title) AS title
@@ -641,7 +644,7 @@ function addSection(){const type=$("sectionType").value;const s={type,heading:ty
 function editSection(i){selected=i;const s=layout.sections[i];$("fields").innerHTML="";for(const field of specs[s.type]||[]){const label=document.createElement("label");label.textContent=field.replaceAll("_"," ");const input=field==="body"||field==="caption"?document.createElement("textarea"):document.createElement("input");input.id="field_"+field;input.value=s[field]||"";if(field==="body"||field==="caption")input.rows=3;label.append(input);$("fields").append(label)}$("itemLines").value=(s.items||[]).map(x=>(x.title||x.name||"")+" | "+(x.body||x.role||"")).join("\n");$("sectionEditor").hidden=false}
 function applySection(){const s=layout.sections[selected];for(const field of specs[s.type]||[])s[field]=$("field_"+field)?.value||"";if($("itemLines").value.trim()){s.items=$("itemLines").value.split("\n").filter(Boolean).slice(0,12).map(line=>{const p=line.split("|");return {title:(p[0]||"").trim(),body:(p.slice(1).join("|")||"").trim()}})}else if("items" in s)s.items=[];$("sectionEditor").hidden=true;renderSections();refreshPreview()}
 function renderRevisions(){$("revisionSelect").innerHTML="";for(const r of revisions){const o=document.createElement("option");o.value=r.id;o.textContent="Version "+r.version_number+" — "+r.label+" — "+r.created_at;$("revisionSelect").append(o)}}
-async function refreshPreview(){if(!website||!page)return;$("previewFrame").src="/api/school-websites/"+website+"/pages/"+page.id+"/preview?ts="+Date.now()}
+async function refreshPreview(){if(!website||!page)return;try{const r=await fetch("/api/school-websites/"+website+"/pages/"+page.id+"/preview",{method:"POST",headers,body:JSON.stringify({title:$("pageTitle").value,content:"",layout})});if(!r.ok)throw new Error("Preview could not be refreshed.");$("previewFrame").srcdoc=await r.text()}catch(e){say(e.message)}}
 async function savePage(status="draft"){if(!website||!page)return;const d=await api("/api/school-websites/"+website+"/pages/"+page.id,{method:"PATCH",body:JSON.stringify({title:$("pageTitle").value,slug:$("pageSlug").value,layout,status,show_in_navigation:$("showInNavigation").checked,navigation_order:Number($("navigationOrder").value||0)})});say(status==="published"?"Page published.":"Draft saved. Version "+d.version);await loadPage(page.id)}
 async function saveTheme(){const d=await api("/api/school-websites/"+website,{method:"PATCH",body:JSON.stringify({theme:{primary_color:$("primaryColor").value,secondary_color:$("secondaryColor").value,accent_color:$("accentColor").value,font_family:$("fontFamily").value,heading_font_family:$("headingFontFamily").value,logo_url:$("logoUrl").value,tagline:$("tagline").value}})});say("Theme saved.");refreshPreview()}
 async function restore(id){if(!id)return;if(!confirm("Restore this version as a new draft? The current version will remain in history."))return;const d=await api("/api/school-websites/"+website+"/pages/"+page.id+"/revisions/"+id+"/restore",{method:"POST",body:"{}"});say("Version restored as draft. New version "+d.version);await loadPage(page.id)}
@@ -680,7 +683,7 @@ loadWebsites().catch(e=>say(e.message));
         finally:
             connection.close()
 
-    @bp.get("/api/school-websites/<int:website_id>/pages/<int:page_id>/preview")
+    @bp.route("/api/school-websites/<int:website_id>/pages/<int:page_id>/preview", methods=["GET", "POST"])
     @login_required
     def preview_page(website_id, page_id):
         school_id = _tenant_id(require_school_context)
@@ -694,7 +697,17 @@ loadWebsites().catch(e=>say(e.message));
             ).fetchone()
             if not page:
                 abort(404)
-            return _public_response(connection, website, page["slug"], preview=True)
+            override = None
+            if request.method == "POST":
+                data = request.get_json(silent=True) or {}
+                override = {
+                    "title": str(data.get("title", ""))[:160],
+                    "content": str(data.get("content", ""))[:30000],
+                    "layout_json": json.dumps(_clean_layout(data.get("layout", {}))),
+                    "status": "draft",
+                }
+            return _public_response(connection, website, page["slug"], preview=True,
+                                    draft_override=override)
         finally:
             connection.close()
 
