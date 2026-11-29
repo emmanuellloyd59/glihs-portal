@@ -510,6 +510,186 @@ loadSites();
             csrf=generate_csrf(),
         )
 
+    @bp.get("/school-websites/builder")
+    @login_required
+    def visual_builder_workspace():
+        school_id = _tenant_id(require_school_context)
+        _permission("school.manage_websites", connection_factory, school_id)
+        return render_template_string(
+            """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Visual School Website Builder</title>
+<style>
+:root{font:16px/1.45 system-ui,sans-serif;color:#172b45;background:#f2f5f9}
+*{box-sizing:border-box}body{margin:0}header{background:#173f68;color:white;padding:1rem 1.5rem}
+main{max-width:1500px;margin:auto;padding:1rem}.toolbar,.panel{background:white;border:1px solid #dce3ec;border-radius:12px;padding:1rem;margin-bottom:1rem}
+.workspace{display:grid;grid-template-columns:minmax(300px,430px) minmax(0,1fr);gap:1rem}
+label{display:block;font-weight:650;margin:.7rem 0 .25rem}input,select,textarea,button{font:inherit;padding:.65rem;border:1px solid #bdc9d8;border-radius:7px;max-width:100%}
+input,select,textarea{width:100%}button{cursor:pointer;background:#174a7e;color:white;border:0;margin:.2rem}button.secondary{background:#e8edf4;color:#172b45}button.danger{background:#9b2c2c}
+.actions{display:flex;gap:.4rem;flex-wrap:wrap}.section-card{padding:.75rem;border:1px solid #dce3ec;border-radius:8px;margin:.5rem 0}
+.section-card button{font-size:.9rem}.preview-tools{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+.preview-shell{background:#dce3ec;padding:1rem;border-radius:10px;overflow:auto;min-height:600px}
+#previewFrame{display:block;width:100%;height:720px;border:0;background:white;margin:auto;box-shadow:0 2px 10px #0002;transition:width .15s}
+small,.muted{color:#64748b}.status{min-height:1.5rem;color:#174a7e}
+@media(max-width:900px){.workspace{grid-template-columns:1fr}#previewFrame{height:640px}}
+</style></head><body><header><h1>School Website Builder</h1><p>Build pages using safe, reusable sections. No coding required.</p></header>
+<main><section class="toolbar"><div class="workspace" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
+<div><label for="websiteSelect">Website</label><select id="websiteSelect"></select></div>
+<div><label for="pageSelect">Page</label><select id="pageSelect"></select></div>
+<div><label for="pageTitle">Page title</label><input id="pageTitle" maxlength="160"></div>
+<div><label for="pageSlug">Page URL</label><input id="pageSlug" maxlength="80"></div>
+</div>
+<div class="actions"><button id="saveDraft">Save draft</button><button id="publishPage">Publish page</button><button class="secondary" id="rollback">Restore previous version</button></div>
+<div class="status" id="status" role="status" aria-live="polite"></div></section>
+<div class="workspace">
+<section class="panel"><h2>Page content</h2>
+<div><label for="pageTemplate">Add a page</label><div class="actions"><select id="pageTemplate">
+<option value="about">About</option><option value="admissions">Admissions</option><option value="academics">Academics</option><option value="staff">Staff directory</option><option value="news">News</option><option value="events">Events</option><option value="contact">Contact</option><option value="text">Blank page</option></select><button id="addPage">Create page</button></div></div>
+<hr><h3>Design theme</h3>
+<label for="primaryColor">Primary color</label><input type="color" id="primaryColor" value="#174a7e">
+<label for="secondaryColor">Secondary color</label><input type="color" id="secondaryColor" value="#e8a838">
+<label for="accentColor">Accent color</label><input type="color" id="accentColor" value="#e8a838">
+<label for="fontFamily">Typography</label><select id="fontFamily"><option value="system">Modern system</option><option value="serif">Classic serif</option><option value="rounded">Friendly rounded</option><option value="humanist">Humanist</option></select>
+<button id="saveTheme" class="secondary">Save theme</button>
+<hr><h3>Reusable sections</h3>
+<label for="sectionType">Choose a section</label><select id="sectionType">
+<option value="hero">Hero banner</option><option value="text">Text / introduction</option><option value="feature_grid">Feature cards</option><option value="image">Image</option><option value="cta">Call to action</option><option value="staff_directory">Staff directory</option><option value="news_list">News list</option><option value="events_list">Events list</option><option value="admissions_steps">Admissions steps</option><option value="academics_grid">Academic programmes</option><option value="contact_card">Contact information</option></select>
+<button id="addSection">Add section</button><div id="sections"></div>
+<div id="sectionEditor" class="section-card" hidden><h3>Edit selected section</h3><div id="fields"></div><label for="itemLines">Cards / list items (one per line: Title | Description)</label><textarea id="itemLines" rows="5" placeholder="Early learning | Explore our early years programme"></textarea>
+<div class="actions"><button id="applySection">Apply changes</button><button id="cancelSection" class="secondary">Cancel</button></div></div>
+</section>
+<section class="panel"><h2>Live preview</h2><div class="preview-tools">
+<button class="secondary" data-width="1280">Desktop</button><button class="secondary" data-width="768">Tablet</button><button class="secondary" data-width="375">Mobile</button>
+<span class="muted" id="previewLabel">Desktop preview</span></div>
+<div class="preview-shell"><iframe id="previewFrame" title="Responsive preview of the school website page" sandbox="allow-same-origin"></iframe></div>
+<p class="muted">Preview is private to authorized school administrators. Publishing makes only approved pages public.</p>
+<h3>Version history</h3><select id="revisionSelect"></select><button id="restoreVersion" class="secondary">Restore selected version</button></section>
+</div></main>
+<script>
+const csrf={{ csrf|tojson }};
+const headers={"Content-Type":"application/json","X-CSRFToken":csrf};
+const $=id=>document.getElementById(id);
+let website=null,page=null,layout={sections:[]},selected=-1,revisions=[];
+const specs={
+hero:["eyebrow","heading","body","button_label","button_url","image_url"],
+text:["heading","body"],feature_grid:["heading","body"],image:["image_url","alt","caption"],
+cta:["heading","body","button_label","button_url"],staff_directory:["heading","body"],
+news_list:["heading","body"],events_list:["heading","body"],admissions_steps:["heading","body"],
+academics_grid:["heading","body"],contact_card:["heading","body"]
+};
+async function api(url,options={}){const r=await fetch(url,{...options,headers:{...headers,...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.description||d.error||"Request failed ("+r.status+")");return d}
+function say(s){$("status").textContent=s}
+async function loadWebsites(){const d=await api("/school-websites");$("websiteSelect").innerHTML="";for(const w of d.websites){const o=document.createElement("option");o.value=w.id;o.textContent=w.name+" ("+w.status+")";$("websiteSelect").append(o)}if(d.websites.length){website=Number(d.websites[0].id);await loadWebsite()}else say("Create a website in the Website Management area first.")}
+async function loadWebsite(){const d=await api("/api/school-websites/"+website);$("pageSelect").innerHTML="";for(const p of d.pages){const o=document.createElement("option");o.value=p.id;o.textContent=p.title+" ("+p.status+")";$("pageSelect").append(o)}$("primaryColor").value=(d.theme.primary_color||"#174a7e").toLowerCase();$("secondaryColor").value=(d.theme.secondary_color||"#e8a838").toLowerCase();$("accentColor").value=(d.theme.accent_color||d.theme.secondary_color||"#e8a838").toLowerCase();$("fontFamily").value=d.theme.font_family||"system";if(d.pages.length){await loadPage(Number(d.pages[0].id))}else say("Create your first page.")}
+async function loadPage(id){const d=await api("/api/school-websites/"+website+"/pages/"+id+"/builder");page=d.page;$("pageSelect").value=page.id;$("pageTitle").value=page.title;$("pageSlug").value=page.slug;layout=page.layout||{sections:[]};revisions=d.revisions||[];renderSections();renderRevisions();refreshPreview()}
+function renderSections(){const root=$("sections");root.innerHTML="";layout.sections.forEach((s,i)=>{const box=document.createElement("div");box.className="section-card";const title=document.createElement("strong");title.textContent=(i+1)+". "+s.type.replaceAll("_"," ");const detail=document.createElement("p");detail.textContent=s.heading||s.caption||"No heading yet";const edit=document.createElement("button");edit.textContent="Edit";edit.className="secondary";edit.onclick=()=>editSection(i);const up=document.createElement("button");up.textContent="↑";up.className="secondary";up.onclick=()=>moveSection(i,-1);const down=document.createElement("button");down.textContent="↓";down.className="secondary";down.onclick=()=>moveSection(i,1);const remove=document.createElement("button");remove.textContent="Remove";remove.className="danger";remove.onclick=()=>{layout.sections.splice(i,1);renderSections();refreshPreview()};box.append(title,detail,edit,up,down,remove);root.append(box)})}
+function moveSection(i,delta){const j=i+delta;if(j<0||j>=layout.sections.length)return;[layout.sections[i],layout.sections[j]]=[layout.sections[j],layout.sections[i]];renderSections();refreshPreview()}
+function addSection(){const type=$("sectionType").value;const s={type,heading:type.replaceAll("_"," ").replace(/\b\w/g,x=>x.toUpperCase()),body:""};if(["feature_grid","staff_directory","news_list","events_list","admissions_steps","academics_grid"].includes(type))s.items=[];layout.sections.push(s);renderSections();editSection(layout.sections.length-1)}
+function editSection(i){selected=i;const s=layout.sections[i];$("fields").innerHTML="";for(const field of specs[s.type]||[]){const label=document.createElement("label");label.textContent=field.replaceAll("_"," ");const input=field==="body"||field==="caption"?document.createElement("textarea"):document.createElement("input");input.id="field_"+field;input.value=s[field]||"";if(field==="body"||field==="caption")input.rows=3;label.append(input);$("fields").append(label)}$("itemLines").value=(s.items||[]).map(x=>(x.title||x.name||"")+" | "+(x.body||x.role||"")).join("\n");$("sectionEditor").hidden=false}
+function applySection(){const s=layout.sections[selected];for(const field of specs[s.type]||[])s[field]=$("field_"+field)?.value||"";if($("itemLines").value.trim()){s.items=$("itemLines").value.split("\n").filter(Boolean).slice(0,12).map(line=>{const p=line.split("|");return {title:(p[0]||"").trim(),body:(p.slice(1).join("|")||"").trim()}})}else if("items" in s)s.items=[];$("sectionEditor").hidden=true;renderSections();refreshPreview()}
+function renderRevisions(){$("revisionSelect").innerHTML="";for(const r of revisions){const o=document.createElement("option");o.value=r.id;o.textContent="Version "+r.version_number+" — "+r.label+" — "+r.created_at;$("revisionSelect").append(o)}}
+async function refreshPreview(){if(!website||!page)return;$("previewFrame").src="/api/school-websites/"+website+"/pages/"+page.id+"/preview?ts="+Date.now()}
+async function savePage(status="draft"){if(!website||!page)return;const d=await api("/api/school-websites/"+website+"/pages/"+page.id,{method:"PATCH",body:JSON.stringify({title:$("pageTitle").value,slug:$("pageSlug").value,layout,status})});say(status==="published"?"Page published.":"Draft saved. Version "+d.version);await loadPage(page.id)}
+async function saveTheme(){const d=await api("/api/school-websites/"+website,{method:"PATCH",body:JSON.stringify({theme:{primary_color:$("primaryColor").value,secondary_color:$("secondaryColor").value,accent_color:$("accentColor").value,font_family:$("fontFamily").value}})});say("Theme saved.");refreshPreview()}
+async function restore(id){if(!id)return;if(!confirm("Restore this version as a new draft? The current version will remain in history."))return;const d=await api("/api/school-websites/"+website+"/pages/"+page.id+"/revisions/"+id+"/restore",{method:"POST",body:"{}"});say("Version restored as draft. New version "+d.version);await loadPage(page.id)}
+$("websiteSelect").onchange=async()=>{website=Number($("websiteSelect").value);await loadWebsite()};
+$("pageSelect").onchange=()=>loadPage(Number($("pageSelect").value));
+$("addSection").onclick=addSection;$("applySection").onclick=applySection;$("cancelSection").onclick=()=>$("sectionEditor").hidden=true;
+$("saveDraft").onclick=()=>savePage("draft");$("publishPage").onclick=()=>savePage("published");$("saveTheme").onclick=saveTheme;
+$("addPage").onclick=async()=>{const type=$("pageTemplate").value,title=type[0].toUpperCase()+type.slice(1).replaceAll("_"," ");const slug=type+"-"+Math.floor(Date.now()/1000);const d=await api("/api/school-websites/"+website+"/pages",{method:"POST",body:JSON.stringify({title,slug,page_type:type})});await loadWebsite();await loadPage(d.id);say("New "+title+" page created as a draft.")};
+$("restoreVersion").onclick=()=>restore($("revisionSelect").value);$("rollback").onclick=()=>restore($("revisionSelect").value);
+document.querySelectorAll("[data-width]").forEach(b=>b.onclick=()=>{$("previewFrame").style.width=b.dataset.width+"px";$("previewLabel").textContent=b.textContent+" preview"});
+loadWebsites().catch(e=>say(e.message));
+</script></body></html>""",
+            csrf=generate_csrf(),
+        )
+
+    @bp.get("/api/school-websites/<int:website_id>/pages/<int:page_id>/builder")
+    @login_required
+    def get_page_builder(website_id, page_id):
+        school_id = _tenant_id(require_school_context)
+        connection = connection_factory()
+        try:
+            website = _website_row(connection, school_id, website_id)
+            _authorize_website(connection_factory, website, school_id)
+            page = connection.execute(
+                "SELECT * FROM school_website_pages WHERE id=? AND website_id=? AND school_id=?",
+                (page_id, website_id, school_id),
+            ).fetchone()
+            if not page:
+                abort(404)
+            revisions = connection.execute(
+                """SELECT id,version_number,label,created_at FROM school_website_page_revisions
+                   WHERE page_id=? AND website_id=? AND school_id=? ORDER BY version_number DESC LIMIT 30""",
+                (page_id, website_id, school_id),
+            ).fetchall()
+            return jsonify({"page": _page_payload(page), "revisions": [dict(row) for row in revisions]})
+        finally:
+            connection.close()
+
+    @bp.get("/api/school-websites/<int:website_id>/pages/<int:page_id>/preview")
+    @login_required
+    def preview_page(website_id, page_id):
+        school_id = _tenant_id(require_school_context)
+        connection = connection_factory()
+        try:
+            website = _website_row(connection, school_id, website_id)
+            _authorize_website(connection_factory, website, school_id)
+            page = connection.execute(
+                "SELECT slug FROM school_website_pages WHERE id=? AND website_id=? AND school_id=?",
+                (page_id, website_id, school_id),
+            ).fetchone()
+            if not page:
+                abort(404)
+            return _public_response(connection, website, page["slug"], preview=True)
+        finally:
+            connection.close()
+
+    @bp.post("/api/school-websites/<int:website_id>/pages/<int:page_id>/revisions/<int:revision_id>/restore")
+    @login_required
+    def restore_page_revision(website_id, page_id, revision_id):
+        school_id = _tenant_id(require_school_context)
+        connection = connection_factory()
+        try:
+            website = _website_row(connection, school_id, website_id)
+            _authorize_website(connection_factory, website, school_id)
+            revision = connection.execute(
+                """SELECT snapshot_json FROM school_website_page_revisions
+                   WHERE id=? AND page_id=? AND website_id=? AND school_id=?""",
+                (revision_id, page_id, website_id, school_id),
+            ).fetchone()
+            if not revision:
+                abort(404)
+            snapshot = _json_object(revision["snapshot_json"])
+            layout = _clean_layout(snapshot.get("layout", {}))
+            title = str(snapshot.get("title", "Restored page"))[:160]
+            slug = str(snapshot.get("slug", "restored-page"))[:80]
+            if not SLUG_RE.fullmatch(slug):
+                abort(400, description="The saved page URL is invalid.")
+            connection.execute(
+                """UPDATE school_website_pages SET title=?,slug=?,content=?,layout_json=?,
+                   status='draft',show_in_navigation=?,navigation_order=?,updated_by=?,
+                   updated_at=CURRENT_TIMESTAMP WHERE id=? AND website_id=? AND school_id=?""",
+                (title, slug, str(snapshot.get("content", ""))[:30000], json.dumps(layout),
+                 int(bool(snapshot.get("show_in_navigation", True))),
+                 int(snapshot.get("navigation_order", 0)), current_user.id,
+                 page_id, website_id, school_id),
+            )
+            updated = connection.execute(
+                "SELECT * FROM school_website_pages WHERE id=? AND website_id=? AND school_id=?",
+                (page_id, website_id, school_id),
+            ).fetchone()
+            version = _record_page_revision(connection, school_id, website_id, page_id,
+                                            _page_snapshot(updated), "Restored as draft")
+            _audit(connection, school_id, website_id, "page.revision_restored",
+                   {"page_id": page_id, "revision_id": revision_id, "new_version": version})
+            connection.commit()
+            return jsonify({"id": page_id, "status": "draft", "version": version})
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     @bp.get("/school-websites")
     @login_required
     def website_manager():
@@ -554,13 +734,19 @@ loadSites();
                  current_user.id, current_user.id),
             )
             website_id = cursor.lastrowid
-            connection.execute(
+            page_cursor = connection.execute(
                 """INSERT INTO school_website_pages
-                   (website_id,school_id,slug,title,status,is_home,show_in_navigation,
+                   (website_id,school_id,slug,title,layout_json,status,is_home,show_in_navigation,
                     created_by,updated_by)
-                   VALUES(?,?, 'home', ?, 'draft',1,1,?,?)""",
-                (website_id, school_id, name, current_user.id, current_user.id),
+                   VALUES(?,?, 'home', ?, ?, 'draft',1,1,?,?)""",
+                (website_id, school_id, name, json.dumps(_starter_layout("home", name)),
+                 current_user.id, current_user.id),
             )
+            home_snapshot = {"title": name, "slug": "home", "content": "", "status": "draft",
+                             "is_home": 1, "show_in_navigation": 1, "navigation_order": 0,
+                             "layout": _starter_layout("home", name)}
+            _record_page_revision(connection, school_id, website_id, page_cursor.lastrowid,
+                                  home_snapshot, "Home page created")
             _audit(connection, school_id, website_id, "website.created", {"slug": slug})
             connection.commit()
             return jsonify({"id": website_id, "name": name, "slug": slug, "status": "draft"}), 201
