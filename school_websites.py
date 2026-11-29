@@ -135,6 +135,13 @@ def initialize_school_website_schema(connection_factory):
         for column, declaration in additive_columns.items():
             if column not in page_columns:
                 connection.execute("ALTER TABLE school_website_pages ADD COLUMN " + column + " " + declaration)
+        # Preserve the exact live version of pages that were already published before this builder existed.
+        connection.execute(
+            """UPDATE school_website_pages
+               SET published_slug=slug,published_title=title,published_content=content,
+                   published_layout_json=layout_json
+               WHERE status='published' AND published_slug IS NULL"""
+        )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_website_pages_published_slug ON school_website_pages(website_id,school_id,published_slug,status)"
         )
