@@ -11,7 +11,7 @@ import app as portal
 from school_network import initialize_school_network_schema
 from identity_memberships import initialize_membership_schema
 from authorization import initialize_authorization_schema
-from school_websites import initialize_school_website_schema, _clean_layout, _starter_layout
+from school_websites import initialize_school_website_schema, _clean_layout, _starter_layout, _public_response
 
 
 class SchoolWebsiteTests(unittest.TestCase):
@@ -226,6 +226,32 @@ class SchoolWebsiteTests(unittest.TestCase):
         self.assertIn(b"Our programmes", response.data)
         self.assertIn(b"Strong foundations.", response.data)
         self.assertIn(b"@media(max-width:600px)", response.data)
+
+    def test_builder_preview_renders_unsaved_layout_without_saving_it(self):
+        connection = portal.get_db_connection()
+        try:
+            website = connection.execute(
+                "SELECT * FROM school_websites WHERE id=?", (self.site_a,)
+            ).fetchone()
+            with portal.app.test_request_context("/"):
+                preview = _public_response(
+                    connection, website, "home", preview=True,
+                    draft_override={
+                        "title": "Unsaved preview title",
+                        "content": "",
+                        "layout_json": '{"sections":[{"type":"hero","heading":"Unsaved preview content"}]}',
+                        "status": "draft",
+                    },
+                )
+            self.assertIn("Unsaved preview content", preview)
+            saved = connection.execute(
+                "SELECT title,layout_json FROM school_website_pages WHERE website_id=? AND slug='home'",
+                (self.site_a,),
+            ).fetchone()
+            self.assertEqual(saved["title"], "School A")
+            self.assertEqual(saved["layout_json"], "{}")
+        finally:
+            connection.close()
 
     def test_visual_layout_escapes_html_and_never_executes_markup(self):
         connection = portal.get_db_connection()
