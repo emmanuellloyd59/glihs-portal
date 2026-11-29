@@ -1,4 +1,6 @@
 """Tenant, permission and revision regression tests for the school website CMS."""
+import io
+import shutil
 import unittest
 from werkzeug.security import generate_password_hash
 
@@ -66,6 +68,11 @@ class SchoolWebsiteCMSTests(PortalTestSupport, unittest.TestCase):
                                (self.website_a, self.website_b))
             connection.execute("DELETE FROM schools WHERE id=?", (self.school_b,))
             connection.commit()
+            for website_id in (self.website_a, self.website_b):
+                shutil.rmtree(portal.INSTANCE_DIR / "school_website_media" / "1" / str(website_id),
+                              ignore_errors=True)
+                shutil.rmtree(portal.INSTANCE_DIR / "school_website_media" / str(self.school_b) / str(website_id),
+                              ignore_errors=True)
         finally:
             connection.close()
 
@@ -152,6 +159,48 @@ class SchoolWebsiteCMSTests(PortalTestSupport, unittest.TestCase):
         self.assertEqual(public_content["body"], "Public notice body")
         self.assertNotIn("school_id", public_content)
         self.assertNotIn("owner_user_id", public_content)
+
+    def test_editor_cannot_expose_media_publicly_without_publish_permission(self):
+        connection = portal.get_db_connection()
+        try:
+            teacher_id = connection.execute(
+                "SELECT id FROM users WHERE username='teacher_demo'"
+            ).fetchone()["id"]
+            connection.execute(
+                """INSERT INTO school_website_cms_editors
+                   (school_id,website_id,user_id,can_edit,can_review)
+                   VALUES(1,?,?,1,0)""", (self.website_a, teacher_id)
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        self.login_as("teacher_demo", "test-teacher-password")
+        response = self.client.post(
+            f"/api/school-websites/{self.website_a}/cms/media",
+            data={"file": (io.BytesIO(b"%PDF-1.4\\nprivate test"), "notice.pdf"),
+                  "is_public": "true"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_private_media_requires_authenticated_tenant_download(self):
+        self.login_admin()
+        uploaded = self.client.post(
+            f"/api/school-websites/{self.website_a}/cms/media",
+            data={"file": (io.BytesIO(b"%PDF-1.4\\nprivate test"), "private-notice.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(uploaded.status_code, 201)
+        media_id = uploaded.get_json()["media_id"]
+        public_response = self.client.get(
+            f"/school-sites/cms-school-a/media/{media_id}"
+        )
+        self.assertEqual(public_response.status_code, 404)
+        private_response = self.client.get(
+            f"/api/school-websites/{self.website_a}/cms/media/{media_id}"
+        )
+        self.assertEqual(private_response.status_code, 200)
+        private_response.close()
 
 
 if __name__ == "__main__":

@@ -548,6 +548,8 @@ def create_school_website_cms_blueprint(connection_factory, require_school_conte
             if not signature_check(payload):
                 abort(400, description="File content does not match its allowed file type.")
             is_public = str(request.form.get("is_public", "")).lower() in {"1", "true", "yes"}
+            if is_public:
+                _cms_access(connection, website, school_id, "publish")
             alt_text = str(request.form.get("alt_text", "")).strip()[:300]
             if mime.startswith("image/") and not alt_text:
                 abort(400, description="Provide descriptive alternative text for images.")
@@ -590,6 +592,29 @@ def create_school_website_cms_blueprint(connection_factory, require_school_conte
                    ORDER BY created_at DESC""", (school_id, website_id)
             ).fetchall()
             return jsonify(media=[dict(row) for row in rows])
+        finally:
+            connection.close()
+
+    @bp.get("/api/school-websites/<int:website_id>/cms/media/<int:media_id>")
+    @login_required
+    def download_private_media(website_id, media_id):
+        school_id = _tenant(require_school_context)
+        connection = connection_factory()
+        try:
+            website = _website(connection, school_id, website_id)
+            _cms_access(connection, website, school_id)
+            row = connection.execute(
+                """SELECT * FROM school_website_cms_media
+                   WHERE id=? AND school_id=? AND website_id=?""",
+                (media_id, school_id, website_id),
+            ).fetchone()
+            if row is None:
+                abort(404)
+            path = media_root / str(school_id) / str(website_id) / row["stored_name"]
+            if not path.is_file():
+                abort(404)
+            return send_file(path, mimetype=row["mime_type"], as_attachment=True,
+                             download_name=row["original_name"], conditional=True)
         finally:
             connection.close()
 
