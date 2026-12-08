@@ -12,6 +12,8 @@ import secrets
 import smtplib
 import sqlite3
 import uuid
+import unicodedata
+from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -111,6 +113,21 @@ def initialize_onboarding_schema(connection_factory):
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_onboarding_events_school ON onboarding_events(school_id, created_at);
+        CREATE TABLE IF NOT EXISTS onboarding_duplicate_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            application_id INTEGER NOT NULL REFERENCES onboarding_applications(id),
+            school_id INTEGER NOT NULL REFERENCES schools(id),
+            match_signals_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','confirmed_duplicate','not_duplicate')),
+            reviewed_by INTEGER,
+            review_note TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            reviewed_at TEXT,
+            UNIQUE(application_id,school_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_onboarding_duplicate_reviews
+            ON onboarding_duplicate_reviews(status,created_at);
         CREATE TABLE IF NOT EXISTS school_service_requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             school_id INTEGER NOT NULL REFERENCES schools(id),
@@ -129,6 +146,7 @@ def initialize_onboarding_schema(connection_factory):
             accepted_at TEXT,
             accepted_user_id INTEGER,
             invited_by INTEGER,
+            revoked_at TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_school_admin_invites ON school_admin_invitations(school_id, email, expires_at);
@@ -144,6 +162,21 @@ def initialize_onboarding_schema(connection_factory):
             sent_at TEXT
         );
         """)
+        country_columns = {row[1] for row in connection.execute("PRAGMA table_info(country_requirement_profiles)")}
+        country_additions = {
+            "administrative_divisions_json": "TEXT NOT NULL DEFAULT '[]'",
+            "institution_categories_json": "TEXT NOT NULL DEFAULT '[]'",
+            "supported_languages_json": "TEXT NOT NULL DEFAULT '[]'",
+            "document_requirements_json": "TEXT NOT NULL DEFAULT '[]'",
+            "date_format": "TEXT NOT NULL DEFAULT 'YYYY-MM-DD'",
+            "phone_format_hint": "TEXT NOT NULL DEFAULT ''",
+        }
+        for column, declaration in country_additions.items():
+            if column not in country_columns:
+                connection.execute("ALTER TABLE country_requirement_profiles ADD COLUMN " + column + " " + declaration)
+        invite_columns = {row[1] for row in connection.execute("PRAGMA table_info(school_admin_invitations)")}
+        if "revoked_at" not in invite_columns:
+            connection.execute("ALTER TABLE school_admin_invitations ADD COLUMN revoked_at TEXT")
         app_columns = {row[1] for row in connection.execute("PRAGMA table_info(onboarding_applications)")}
         if "verification_token_hash" not in app_columns:
             connection.execute("ALTER TABLE onboarding_applications ADD COLUMN verification_token_hash TEXT")
@@ -397,7 +430,10 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
         try:
             rows = connection.execute(
                 """SELECT country_code,country_name,region_label,region_required,
-                          registration_number_required,requirements_json,version
+                          registration_number_required,requirements_json,
+                          administrative_divisions_json,institution_categories_json,
+                          supported_languages_json,document_requirements_json,date_format,
+                          phone_format_hint,version
                    FROM country_requirement_profiles WHERE active=1 AND country_code<>'*' ORDER BY country_name"""
             ).fetchall()
             services = connection.execute(
@@ -850,7 +886,8 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
         try:
             connection.execute("BEGIN IMMEDIATE")
             invitation = connection.execute(
-                "SELECT * FROM school_admin_invitations WHERE token_hash=? AND accepted_at IS NULL",
+                """SELECT * FROM school_admin_invitations
+                   WHERE token_hash=? AND accepted_at IS NULL AND revoked_at IS NULL""",
                 (_token_hash(token),),
             ).fetchone()
             if not invitation or invitation["expires_at"] < _stamp():
