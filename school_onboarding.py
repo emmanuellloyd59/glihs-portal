@@ -532,6 +532,71 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
         finally:
             connection.close()
 
+    @bp.get("/api/v1/onboarding/duplicate-reviews")
+    @login_required
+    def list_duplicate_reviews():
+        from authorization import require_permission
+        require_permission("platform.manage_schools", connection_factory)
+        status = _clean(request.args.get("status") or "pending", 32)
+        if status not in {"pending", "confirmed_duplicate", "not_duplicate"}:
+            return _json_error("invalid_status", "Choose a valid duplicate-review status.", 422)
+        connection = connection_factory()
+        try:
+            rows = connection.execute(
+                """SELECT d.id,d.application_id,d.school_id,d.match_signals_json,d.status,
+                          d.created_at,d.reviewed_at,a.reference,a.country_code,s.name AS candidate_name
+                   FROM onboarding_duplicate_reviews d
+                   JOIN onboarding_applications a ON a.id=d.application_id
+                   JOIN schools s ON s.id=d.school_id
+                   WHERE d.status=? ORDER BY d.created_at LIMIT 100""",
+                (status,),
+            ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item["match_signals"] = json.loads(item.pop("match_signals_json"))
+                result.append(item)
+            return jsonify({"data": result})
+        finally:
+            connection.close()
+
+    @bp.post("/api/v1/onboarding/duplicate-reviews/<int:review_id>")
+    @login_required
+    def resolve_duplicate_review(review_id):
+        from authorization import require_permission
+        require_permission("platform.manage_schools", connection_factory)
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or payload.get("decision") not in {"confirmed_duplicate", "not_duplicate"}:
+            return _json_error("invalid_decision", "Choose confirmed_duplicate or not_duplicate.", 422)
+        note = _clean(payload.get("note"), 500)
+        connection = connection_factory()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            review = connection.execute(
+                "SELECT * FROM onboarding_duplicate_reviews WHERE id=? AND status='pending'",
+                (review_id,),
+            ).fetchone()
+            if review is None:
+                abort(404)
+            connection.execute(
+                """UPDATE onboarding_duplicate_reviews SET status=?,reviewed_by=?,
+                   review_note=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?""",
+                (payload["decision"], int(current_user.id), note, review_id),
+            )
+            _record_event(connection, review["application_id"], review["school_id"],
+                          int(current_user.id), "application.duplicate_review_resolved",
+                          {"review_id": review_id, "decision": payload["decision"]})
+            connection.execute(
+                """INSERT INTO school_network_audit(actor_user_id,action,target_school_id,details)
+                   VALUES (?, 'school.registration_duplicate_reviewed', ?, ?)""",
+                (int(current_user.id), review["school_id"],
+                 json.dumps({"review_id": review_id, "decision": payload["decision"]})),
+            )
+            connection.commit()
+            return jsonify({"data": {"review_id": review_id, "status": payload["decision"]}})
+        finally:
+            connection.close()
+
     @bp.get("/api/v1/onboarding/countries")
     def countries():
         connection = connection_factory()
