@@ -56,8 +56,11 @@ def _website_identity(value):
     value = str(value or "").strip()
     if not value:
         return ""
-    parsed = urlparse(value if "://" in value else "https://" + value)
-    host = (parsed.hostname or "").casefold()
+    try:
+        parsed = urlparse(value if "://" in value else "https://" + value)
+        host = (parsed.hostname or "").casefold()
+    except ValueError:
+        return ""
     return host[4:] if host.startswith("www.") else host
 
 
@@ -65,7 +68,7 @@ def _find_duplicate_candidates(connection, country_code, payload):
     """Return candidate IDs and signal names; never merge or expose candidates publicly."""
     rows = connection.execute(
         """SELECT id,name,registration_number,contact_email,contact_phone,
-                  website_url,address_line1,city
+                  website_url,address_line1,city,country_code
            FROM schools WHERE country_code=? OR country_code IS NULL""",
         (country_code,),
     ).fetchall()
@@ -81,19 +84,23 @@ def _find_duplicate_candidates(connection, country_code, payload):
     matches = []
     for row in rows:
         signals = []
-        if candidate["name"] and candidate["name"] == _normalize_identity(row["name"]):
+        name_match = candidate["name"] and candidate["name"] == _normalize_identity(row["name"])
+        if name_match:
             signals.append("institution_name")
-        if candidate["registration"] and candidate["registration"] == _normalize_identity(row["registration_number"]):
-            signals.append("registration_identifier")
-        if candidate["email"] and candidate["email"] == _normalize_identity(row["contact_email"]):
-            signals.append("contact_email")
-        if candidate["website"] and candidate["website"] == _website_identity(row["website_url"]):
-            signals.append("website_domain")
-        same_city = candidate["city"] and candidate["city"] == _normalize_identity(row["city"])
-        if candidate["phone"] and candidate["phone"] == _normalize_identity(row["contact_phone"]) and same_city:
-            signals.append("phone_and_city")
-        if candidate["address"] and candidate["address"] == _normalize_identity(row["address_line1"]) and same_city:
-            signals.append("address_and_city")
+        # A legacy record without a country cannot safely be compared on country-scoped
+        # contact/address signals; only an exact normalized name is used as a candidate.
+        if row["country_code"] is not None:
+            if candidate["registration"] and candidate["registration"] == _normalize_identity(row["registration_number"]):
+                signals.append("registration_identifier")
+            if candidate["email"] and candidate["email"] == _normalize_identity(row["contact_email"]):
+                signals.append("contact_email")
+            if candidate["website"] and candidate["website"] == _website_identity(row["website_url"]):
+                signals.append("website_domain")
+            same_city = candidate["city"] and candidate["city"] == _normalize_identity(row["city"])
+            if candidate["phone"] and candidate["phone"] == _normalize_identity(row["contact_phone"]) and same_city:
+                signals.append("phone_and_city")
+            if candidate["address"] and candidate["address"] == _normalize_identity(row["address_line1"]) and same_city:
+                signals.append("address_and_city")
         if signals:
             matches.append({"school_id": row["id"], "signals": sorted(set(signals))})
     return matches
@@ -371,8 +378,18 @@ def _validate_payload(payload, profile, services):
     if contact_email and not EMAIL_RE.fullmatch(contact_email):
         errors.append("Institutional contact email is invalid.")
     website_url = _clean(payload.get("website_url"), 255)
-    if website_url and not re.fullmatch(r"https?://[^\s]+", website_url, re.I):
-        errors.append("Website URL must start with http:// or https://.")
+    if website_url:
+        try:
+            parsed_website = urlparse(website_url)
+            valid_website = (
+                parsed_website.scheme in {"http", "https"}
+                and bool(parsed_website.hostname)
+                and not any(character.isspace() for character in website_url)
+            )
+        except ValueError:
+            valid_website = False
+        if not valid_website:
+            errors.append("Website URL must be a valid http:// or https:// address.")
 
     divisions, languages = [], []
     if profile:
