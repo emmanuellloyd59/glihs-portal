@@ -1108,10 +1108,13 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
             return _json_error("validation_error","Administrator name and valid email are required.",422)
         connection = connection_factory()
         try:
-            school = connection.execute("SELECT name,lifecycle_status FROM schools WHERE id=?",(school_id,)).fetchone()
+            school = connection.execute(
+                "SELECT name,status,lifecycle_status FROM schools WHERE id=?",
+                (school_id,),
+            ).fetchone()
             if not school:
                 abort(404)
-            if school["lifecycle_status"] != "active":
+            if school["lifecycle_status"] != "active" or school["status"] != "active":
                 return _json_error("school_not_active","Administrator invitations are available only after institution activation.",409)
             existing = connection.execute(
                 """SELECT id,email,status,is_super_admin FROM users
