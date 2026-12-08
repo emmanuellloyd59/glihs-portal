@@ -74,3 +74,17 @@ No production data migration, destructive schema change, production secret rotat
 ## 8. Maintenance
 
 The backlog and ADR register are maintained with each material change. Review this governance set when the framework, database strategy, CI workflow, tenant model, security posture or release process changes. Prefer amending an existing standard with a rationale over creating duplicate policy documents.
+
+
+## 9. Prompt 06 audit and programme controls
+
+The existing governance baseline is supplemented by the following maintained records:
+
+- [Repository governance audit](repository-governance-audit-2026-12-08.md) — observed repository baseline, GitHub/CI evidence, limitations and existing-policy reconciliation.
+- [Security governance checklist](security-governance-checklist.md) — per-feature security review record.
+- [Technical debt register](technical-debt-register.md) — evidence-based structural and quality debt.
+- [Risk management register](risk-management-register.md) — programme, security, data and operational risks.
+- [Master 60-prompt roadmap](master-60-prompt-roadmap.md) — authoritative prompt sequence, stage objectives, dependencies, deliverables, risks, tests and acceptance criteria.
+- [Stage completion and approval gates](stage-completion-and-approval-gates.md) — prompt states, universal exit criteria and owner sign-off.
+
+These supplements do not replace this policy, the existing standards, ADRs or engineering backlog. Update them when evidence changes. Prompt completion and production readiness must be supported by evidence for the exact commit.
