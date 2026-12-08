@@ -227,7 +227,7 @@ def create_institution_profile_blueprint(connection_factory):
     @bp.get("/api/v1/schools/<int:school_id>/institution-profile")
     @login_required
     def get_institution_profile(school_id):
-        _access(school_id, "school.view_dashboard")
+        _access(school_id, "school.manage_profile")
         connection = connection_factory()
         try:
             school = connection.execute(
