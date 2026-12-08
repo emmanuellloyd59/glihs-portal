@@ -86,7 +86,9 @@ class InstitutionProfileTests(unittest.TestCase):
         own = self.client.get(f"/school-network/institutions/{self.school_a}/profile")
         self.assertEqual(own.status_code, 200)
         self.assertIn(b"Education profile", own.data)
+        self.assertIn(b"Education system", own.data)
         self.assertIn(b"Sensitive identity and ownership edits", own.data)
+        self.assertIn(b"pending platform review", own.data)
         foreign = self.client.get(f"/school-network/institutions/{self.school_b}/profile")
         self.assertEqual(foreign.status_code, 404)
 
