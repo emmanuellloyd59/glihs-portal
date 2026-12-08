@@ -720,16 +720,23 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
                 group_id = None
             if errors:
                 return jsonify({"error":{"code":"validation_error","messages":errors}}),422
-            duplicate = connection.execute(
-                """SELECT id FROM schools WHERE (country_code=? OR country_code IS NULL) AND
-                   (lower(name)=lower(?) OR (?<>'' AND lower(coalesce(registration_number,''))=lower(?))) LIMIT 1""",
-                (checked["country_code"],checked["name"],_clean(data.get("registration_number"),100),
-                 _clean(data.get("registration_number"),100)),
-            ).fetchone()
-            if duplicate:
-                _record_event(connection,row["id"],None,None,"application.duplicate_flagged",{"match_type":"name_or_registration"})
+            duplicates = _find_duplicate_candidates(connection, checked["country_code"], {
+                **data, **checked,
+            })
+            if duplicates:
+                for match in duplicates:
+                    connection.execute(
+                        """INSERT OR IGNORE INTO onboarding_duplicate_reviews
+                           (application_id,school_id,match_signals_json)
+                           VALUES (?,?,?)""",
+                        (row["id"],match["school_id"],json.dumps(match["signals"])),
+                    )
+                _record_event(connection,row["id"],None,None,"application.duplicate_flagged",
+                              {"candidate_count":len(duplicates),"signal_types":sorted({
+                                  signal for match in duplicates for signal in match["signals"]
+                              })})
                 connection.commit()
-                return _json_error("possible_duplicate","An institution with matching identity details may already exist. Contact platform support for review.",409)
+                return _json_error("possible_duplicate","An institution with matching identity details may already exist. Your application has been referred for a private platform review.",409)
             slug_base = re.sub(r"[^a-z0-9]+","-",checked["name"].lower()).strip("-")[:55] or "institution"
             reserved_slugs = {"admin","api","login","logout","register","platform","www","school","schools"}
             if slug_base in reserved_slugs:
@@ -762,6 +769,16 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
                  _clean(data.get("contact_phone"),40) or None),
             )
             school_id = cursor.lastrowid
+            connection.execute(
+                """UPDATE school_institution_profiles SET display_name=?,establishment_date=?,
+                   educational_levels_json=?,education_system=?,curriculum_references_json=?,
+                   instruction_languages_json=?,institution_services_json=?,verification_status='pending',
+                   updated_at=CURRENT_TIMESTAMP WHERE school_id=?""",
+                (checked["display_name"],checked["establishment_date"],
+                 json.dumps(checked["educational_levels"]),checked["education_system"],
+                 json.dumps(checked["curriculum_references"]),json.dumps(checked["instruction_languages"]),
+                 json.dumps(checked["institution_services"]),school_id),
+            )
             if group_id is not None:
                 connection.execute(
                     "INSERT INTO school_group_memberships(group_id,school_id,relationship_type) VALUES (?,?,'member')",
