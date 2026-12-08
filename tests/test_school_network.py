@@ -172,6 +172,11 @@ class SchoolNetworkTests(unittest.TestCase):
         invalid = self.registration_payload(slug="BAD SLUG", contact_email="not-an-email")
         response = self.client.post("/api/v1/schools", json=invalid)
         self.assertEqual(response.status_code, 422)
+        invalid_country = self.client.post(
+            "/api/v1/schools",
+            json=self.registration_payload(slug="invalid-country", country_code="LBR"),
+        )
+        self.assertEqual(invalid_country.status_code, 422)
         first = self.client.post("/api/v1/schools", json=self.registration_payload())
         second = self.client.post("/api/v1/schools", json=self.registration_payload())
         self.assertEqual(first.status_code, 202)
