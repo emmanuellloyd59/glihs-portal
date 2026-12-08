@@ -81,6 +81,13 @@ class InstitutionProfileTests(unittest.TestCase):
             "username": "platform-owner", "password": "platform-owner-test-password"
         })
 
+    def test_profile_administration_page_is_scoped_to_institution_managers(self):
+        self.login_school_admin()
+        own = self.client.get(f"/school-network/institutions/{self.school_a}/profile")
+        self.assertEqual(own.status_code, 200)
+        foreign = self.client.get(f"/school-network/institutions/{self.school_b}/profile")
+        self.assertEqual(foreign.status_code, 404)
+
     def test_profile_extensions_are_additive_and_versioned(self):
         self.login_school_admin()
         response = self.client.patch(
