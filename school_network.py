@@ -624,12 +624,21 @@ def create_school_network_blueprint(connection_factory):
             checked, errors = _validate_school(merged, require_registration=False)
             if errors:
                 return jsonify({"error": {"code": "validation_error", "messages": errors}}), 422
-            assignments = ", ".join(key + "=?" for key in changes)
+            profile_schema = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='school_institution_profiles'"
+            ).fetchone()
+            if profile_schema:
+                from institution_profiles import _ensure_baseline_version
+                _ensure_baseline_version(connection, school_id)
+            assignments = ", ".join(key + "=? " for key in changes).rstrip()
             values = [checked[key] for key in changes]
             connection.execute(
                 "UPDATE schools SET " + assignments + ", updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (*values, school_id),
             )
+            if profile_schema:
+                from institution_profiles import _record_version
+                _record_version(connection, school_id, int(current_user.id), "legacy institution profile updated")
             _audit(connection, "school.profile_updated", school_id, details={"fields": sorted(changes)})
             connection.commit()
             updated = connection.execute("SELECT * FROM schools WHERE id=?", (school_id,)).fetchone()
