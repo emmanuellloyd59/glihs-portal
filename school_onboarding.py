@@ -826,17 +826,27 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
             duplicates = _find_duplicate_candidates(connection, checked["country_code"], {
                 **data, **checked,
             })
-            if duplicates:
-                for match in duplicates:
+            unresolved_duplicates = []
+            for match in duplicates:
+                prior = connection.execute(
+                    """SELECT status FROM onboarding_duplicate_reviews
+                       WHERE application_id=? AND school_id=?""",
+                    (row["id"],match["school_id"]),
+                ).fetchone()
+                if prior and prior["status"] == "not_duplicate":
+                    continue
+                if not prior:
                     connection.execute(
-                        """INSERT OR IGNORE INTO onboarding_duplicate_reviews
+                        """INSERT INTO onboarding_duplicate_reviews
                            (application_id,school_id,match_signals_json)
                            VALUES (?,?,?)""",
                         (row["id"],match["school_id"],json.dumps(match["signals"])),
                     )
+                unresolved_duplicates.append(match)
+            if unresolved_duplicates:
                 _record_event(connection,row["id"],None,None,"application.duplicate_flagged",
-                              {"candidate_count":len(duplicates),"signal_types":sorted({
-                                  signal for match in duplicates for signal in match["signals"]
+                              {"candidate_count":len(unresolved_duplicates),"signal_types":sorted({
+                                  signal for match in unresolved_duplicates for signal in match["signals"]
                               })})
                 connection.commit()
                 return _json_error("possible_duplicate","An institution with matching identity details may already exist. Your application has been referred for a private platform review.",409)
