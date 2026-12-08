@@ -300,103 +300,116 @@ def _validate_payload(payload, profile, services):
     email = _clean(payload.get("contact_email") or payload.get("administrator_email"), 254).lower()
     country = _clean(payload.get("country_code"), 2).upper()
     region = _clean(payload.get("region") or payload.get("county"), 100)
+    administrator_name = _clean(payload.get("administrator_name"), 160)
+    administrator_email = _clean(payload.get("administrator_email"), 254).lower()
+    institution_type = _clean(payload.get("institution_type") or "independent", 32)
+    classification = _clean(payload.get("classification"), 40)
+    ownership_type = _clean(payload.get("ownership_type"), 40)
+
     if len(name) < 2:
         errors.append("Institution name must contain at least two characters.")
     if not EMAIL_RE.fullmatch(email):
         errors.append("A valid institutional or application email is required.")
-    administrator_name = _clean(payload.get("administrator_name"),160)
-    administrator_email = _clean(payload.get("administrator_email"),254).lower()
     if len(administrator_name) < 2:
         errors.append("A proposed school administrator name is required.")
     if not EMAIL_RE.fullmatch(administrator_email):
         errors.append("A valid proposed school administrator email is required.")
     if not re.fullmatch(r"[A-Z]{2}", country):
         errors.append("Select a valid two-letter country code.")
-    if not _clean(payload.get("city"),100):
+    if not _clean(payload.get("city"), 100):
         errors.append("City or locality is required.")
+
     if profile and profile["region_required"] and not region:
         errors.append(profile["region_label"] + " is required for this country.")
     if profile and profile["registration_number_required"] and not _clean(payload.get("registration_number"), 100):
         errors.append("Institutional registration or license number is required for this country.")
+
     configured = json.loads(profile["requirements_json"] or "{}") if profile else {}
     required_fields = configured.get("required_fields", []) if isinstance(configured, dict) else []
     field_labels = {
         "registration_number": "Institutional registration number",
         "region": profile["region_label"] if profile else "Administrative region",
-        "city": "City", "owner_name": "Responsible owner or authority",
-        "contact_phone": "Institutional phone", "website_url": "Official website",
+        "city": "City",
+        "owner_name": "Responsible owner or authority",
+        "contact_phone": "Institutional phone",
+        "website_url": "Official website",
     }
     for field in required_fields if isinstance(required_fields, list) else []:
         if field in field_labels and not _clean(payload.get(field), 255):
             errors.append(field_labels[field] + " is required for this country.")
+
     requested = payload.get("requested_services", [])
     if not isinstance(requested, list) or not requested:
         errors.append("Select at least one requested service.")
         requested = []
-    allowed = {row["service_key"] for row in services}
-    if any(not isinstance(item, str) or item not in allowed for item in requested):
+    allowed_services = {row["service_key"] for row in services}
+    if any(not isinstance(item, str) or item not in allowed_services for item in requested):
         errors.append("One or more requested services are unavailable.")
-    institution_type = _clean(payload.get("institution_type") or "independent",32)
-    classification = _clean(payload.get("classification"),40)
-    ownership_type = _clean(payload.get("ownership_type"),40)
+
     if institution_type not in {"independent", "group_affiliated"}:
         errors.append("Choose a valid institution relationship.")
     known_categories = {
-        "early_childhood","primary","secondary","combined","vocational","technical",
-        "tertiary","special_education","other"
+        "early_childhood", "primary", "secondary", "combined", "vocational",
+        "technical", "tertiary", "special_education", "other",
     }
     configured_categories = []
-    if profile and "institution_categories_json" in profile.keys():
+    if profile:
         try:
-            configured_categories = json.loads(profile["institution_categories_json"] or "[]")
+            configured_categories = json.loads(profile.get("institution_categories_json") or "[]")
         except (TypeError, ValueError):
             configured_categories = []
     allowed_categories = set(configured_categories) if configured_categories else known_categories
     if classification not in known_categories or classification not in allowed_categories:
         errors.append("Choose an institutional classification enabled for this country.")
     if ownership_type not in {
-        "government","private","faith_based","community","nonprofit","public_private","other"
+        "government", "private", "faith_based", "community", "nonprofit",
+        "public_private", "other",
     }:
         errors.append("Choose a valid ownership type.")
-    if payload.get("contact_email") and not EMAIL_RE.fullmatch(_clean(payload.get("contact_email"),254).lower()):
+
+    contact_email = _clean(payload.get("contact_email"), 254).lower()
+    if contact_email and not EMAIL_RE.fullmatch(contact_email):
         errors.append("Institutional contact email is invalid.")
-    if payload.get("website_url") and not re.fullmatch(r"https?://[^\s]+", _clean(payload.get("website_url"),255), re.I):
+    website_url = _clean(payload.get("website_url"), 255)
+    if website_url and not re.fullmatch(r"https?://[^\\s]+", website_url, re.I):
         errors.append("Website URL must start with http:// or https://.")
-    return {
-        "name": name, "legal_name": _clean(payload.get("legal_name") or name,200),
-        "contact_email": email, "country_code": country, "region": region,
-        "institution_type": institution_type, "classification": classification,
-        "ownership_type": ownership_type,
-        "city": _clean(payload.get("city"),100), "owner_name": _clean(payload.get("owner_name") or administrator_name,160),
-        "administrator_name": administrator_name, "administrator_email": administrator_email,
-        "requested_services": sorted(set(requested)),
-    if payload.get("website_url") and not re.fullmatch(r"https?://[^\\s]+", _clean(payload.get("website_url"),255), re.I):
-        errors.append("Website URL must start with http:// or https://.")
-    divisions = []
-    languages = []
+
+    divisions, languages = [], []
     if profile:
         try:
-            divisions = json.loads(profile["administrative_divisions_json"] or "[]")
-            languages = json.loads(profile["supported_languages_json"] or "[]")
-        except (KeyError, TypeError, ValueError):
+            divisions = json.loads(profile.get("administrative_divisions_json") or "[]")
+            languages = json.loads(profile.get("supported_languages_json") or "[]")
+        except (TypeError, ValueError):
             divisions, languages = [], []
     if divisions and region and region.casefold() not in {str(item).casefold() for item in divisions}:
         errors.append("Choose an administrative area configured for this country.")
+
     list_values = {}
-    for field, maximum in (("educational_levels", 20), ("curriculum_references", 20),
-                           ("instruction_languages", 20), ("institution_services", 30)):
+    for field, maximum in (
+        ("educational_levels", 20),
+        ("curriculum_references", 20),
+        ("instruction_languages", 20),
+        ("institution_services", 30),
+    ):
         value = payload.get(field, [])
         if value in (None, ""):
             value = []
         if not isinstance(value, list) or len(value) > maximum or any(
-            not isinstance(item, str) or not item.strip() or len(item.strip()) > 100 for item in value
+            not isinstance(item, str) or not item.strip() or len(item.strip()) > 100
+            for item in value
         ):
             errors.append(field.replace("_", " ").capitalize() + " must be a list of valid text values.")
             value = []
-        list_values[field] = list(dict.fromkeys(item.strip() for item in value if isinstance(item, str)))
-    if languages and any(item.casefold() not in {str(x).casefold() for x in languages}
-                         for item in list_values["instruction_languages"]):
+        list_values[field] = list(dict.fromkeys(
+            item.strip() for item in value if isinstance(item, str)
+        ))
+    allowed_languages = {str(item).casefold() for item in languages}
+    if allowed_languages and any(
+        item.casefold() not in allowed_languages
+        for item in list_values["instruction_languages"]
+    ):
         errors.append("One or more languages of instruction are not enabled for this country.")
+
     establishment_date = _clean(payload.get("establishment_date"), 10)
     if establishment_date:
         try:
@@ -404,20 +417,28 @@ def _validate_payload(payload, profile, services):
         except ValueError:
             errors.append("Establishment date must use YYYY-MM-DD.")
     display_name = _clean(payload.get("display_name") or name, 160)
+
     return {
-        "name": name, "display_name": display_name, "establishment_date": establishment_date or None,
+        "name": name,
+        "display_name": display_name,
+        "establishment_date": establishment_date or None,
         "educational_levels": list_values["educational_levels"],
         "education_system": _clean(payload.get("education_system"), 120),
         "curriculum_references": list_values["curriculum_references"],
         "instruction_languages": list_values["instruction_languages"],
         "institution_services": list_values["institution_services"],
-        "legal_name": _clean(payload.get("legal_name") or name,200),
-        "contact_email": email, "country_code": country, "region": region,
-        "institution_type": institution_type, "classification": classification,
+        "legal_name": _clean(payload.get("legal_name") or name, 200),
+        "contact_email": email,
+        "country_code": country,
+        "region": region,
+        "institution_type": institution_type,
+        "classification": classification,
         "ownership_type": ownership_type,
-        "city": _clean(payload.get("city"),100), "owner_name": _clean(payload.get("owner_name") or administrator_name,160),
-        "administrator_name": administrator_name, "administrator_email": administrator_email,
-        "requested_services": sorted(set(requested)),
+        "city": _clean(payload.get("city"), 100),
+        "owner_name": _clean(payload.get("owner_name") or administrator_name, 160),
+        "administrator_name": administrator_name,
+        "administrator_email": administrator_email,
+        "requested_services": sorted(set(item for item in requested if isinstance(item, str))),
     }, errors
 
 
