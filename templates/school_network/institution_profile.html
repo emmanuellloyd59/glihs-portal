@@ -139,12 +139,12 @@
     if (!Object.keys(payload).length) { show("No changes to save."); return; }
     try {
       const result = await api("/api/v1/schools/" + schoolId + "/institution-profile","PATCH",payload);
-      if (result.pending_change_request_id) {
-        show("Profile saved. Sensitive changes are pending platform review (request " + result.pending_change_request_id + ").","warning");
-      } else {
-        show("Institution profile saved as version " + result.version + ".","success");
-      }
+      const message = result.pending_change_request_id
+        ? "Profile saved. Sensitive changes are pending platform review (request " + result.pending_change_request_id + ")."
+        : "Institution profile saved as version " + result.version + ".";
+      const messageType = result.pending_change_request_id ? "warning" : "success";
       await load();
+      show(message,messageType);
     } catch(error) { show(error.message,"danger"); }
   });
   $("reload-profile").addEventListener("click",load);
