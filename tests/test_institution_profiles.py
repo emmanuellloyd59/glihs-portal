@@ -136,6 +136,15 @@ class InstitutionProfileTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_legacy_school_patch_cannot_bypass_sensitive_change_review(self):
+        self.login_school_admin()
+        response = self.client.patch(
+            f"/api/v1/schools/{self.school_a}",
+            json={"registration_number": "BYPASS-ATTEMPT"},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.get_json()["error"]["code"], "sensitive_change_requires_review")
+
     def test_school_admin_cannot_read_another_institutions_profile(self):
         self.login_school_admin()
         response = self.client.get(
