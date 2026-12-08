@@ -248,7 +248,7 @@ def _validate_school(payload, require_registration=True):
     data["county"] = _clean(payload.get("county"), 100)
     data["region"] = _clean(payload.get("region"), 100)
     data["postal_code"] = _clean(payload.get("postal_code"), 24)
-    data["country_code"] = _clean(payload.get("country_code"), 2).upper()
+    data["country_code"] = _clean(payload.get("country_code"), 8).upper()
     data["timezone"] = _clean(payload.get("timezone"), 64)
     data["contact_email"] = _clean(payload.get("contact_email"), 254).lower()
     data["contact_phone"] = _clean(payload.get("contact_phone"), 40)
@@ -726,7 +726,7 @@ def create_school_network_blueprint(connection_factory):
         code = _clean(payload.get("code"), 32).upper()
         name = _clean(payload.get("name"), 160)
         campus_type = _clean(payload.get("campus_type") or "standard", 40)
-        country_code = _clean(payload.get("country_code"), 2).upper()
+        country_code = _clean(payload.get("country_code"), 8).upper()
         contact_email = _clean(payload.get("contact_email"), 254).lower()
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,31}", code) or len(name) < 2:
             return jsonify({"error": {"code": "validation_error", "message": "Campus code and name are required and must be valid."}}), 422
@@ -782,7 +782,7 @@ def create_school_network_blueprint(connection_factory):
             return jsonify({"error": {"code": "validation_error", "message": "Campus type is required."}}), 422
         if "contact_email" in changes and not _valid_optional_email(_clean(changes["contact_email"], 254).lower()):
             return jsonify({"error": {"code": "validation_error", "message": "Enter a valid campus contact email address."}}), 422
-        if "country_code" in changes and not _valid_optional_country_code(_clean(changes["country_code"], 2).upper()):
+        if "country_code" in changes and not _valid_optional_country_code(_clean(changes["country_code"], 8).upper()):
             return jsonify({"error": {"code": "validation_error", "message": "Country code must contain two letters."}}), 422
         connection = connection_factory()
         try:
@@ -809,7 +809,7 @@ def create_school_network_blueprint(connection_factory):
                 if key == "contact_email":
                     value = _clean(value, 254).lower() or None
                 elif key == "country_code":
-                    value = _clean(value, 2).upper() or None
+                    value = _clean(value, 8).upper() or None
                 elif key in {"name", "campus_type", "address_line1", "city", "county", "contact_phone"}:
                     value = _clean(value, 180) or None
                 assignments.append(key + "=?")
