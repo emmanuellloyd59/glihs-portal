@@ -4,11 +4,13 @@ This module deliberately uses the application's existing SQLite connection
 factory and Flask-Login identity. It adds tenant metadata and workflows without
 replacing legacy school IDs or changing existing student/account records.
 """
+import hashlib
+import hmac
 import json
 import re
 import sqlite3
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
@@ -150,6 +152,14 @@ def initialize_school_network_schema(connection_factory):
         connection.execute("CREATE INDEX IF NOT EXISTS idx_school_contacts_school ON school_contacts(school_id, status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_school_group_memberships_group ON school_group_memberships(group_id, school_id)")
         connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_campuses_one_main ON campuses(school_id) WHERE is_main=1")
+        # Share the onboarding limiter so legacy registration endpoints cannot
+        # bypass the international wizard's abuse controls.
+        connection.execute("""CREATE TABLE IF NOT EXISTS onboarding_rate_limits (
+            rate_key TEXT PRIMARY KEY,
+            window_started_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            blocked_until TEXT
+        )""")
         connection.commit()
     except Exception:
         connection.rollback()
@@ -204,6 +214,16 @@ def _clean(value, limit=255):
     return str(value).strip()[:limit]
 
 
+def _valid_optional_email(value):
+    """Accept an omitted email or a syntactically plausible address."""
+    return not value or bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value))
+
+
+def _valid_optional_country_code(value):
+    """Country identifiers use ISO-style two-letter codes when supplied."""
+    return not value or bool(re.fullmatch(r"[A-Z]{2}", value))
+
+
 def _slugify(value):
     normalized = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "-", normalized.lower()).strip("-")
@@ -228,7 +248,7 @@ def _validate_school(payload, require_registration=True):
     data["county"] = _clean(payload.get("county"), 100)
     data["region"] = _clean(payload.get("region"), 100)
     data["postal_code"] = _clean(payload.get("postal_code"), 24)
-    data["country_code"] = _clean(payload.get("country_code"), 2).upper()
+    data["country_code"] = _clean(payload.get("country_code"), 8).upper()
     data["timezone"] = _clean(payload.get("timezone"), 64)
     data["contact_email"] = _clean(payload.get("contact_email"), 254).lower()
     data["contact_phone"] = _clean(payload.get("contact_phone"), 40)
@@ -314,6 +334,43 @@ def create_school_network_blueprint(connection_factory):
         return {"classifications": sorted(CLASSIFICATIONS), "ownership_types": sorted(OWNERSHIP_TYPES),
                 "groups": groups, "form_data": form_data}
 
+    def _registration_rate_key(value):
+        secret = str(current_app.config["SECRET_KEY"]).encode("utf-8")
+        return hmac.new(secret, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def _allow_public_registration(connection, email=""):
+        """Apply the same 30-minute IP/email limits as the onboarding wizard."""
+        now = datetime.now(timezone.utc)
+        keys = [_registration_rate_key("ip|" + (request.remote_addr or "unknown"))]
+        normalized_email = _clean(email, 254).lower()
+        if normalized_email and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized_email):
+            keys.append(_registration_rate_key("email|" + normalized_email))
+        allowed = True
+        for key, limit in ((keys[0], 20), *((key, 8) for key in keys[1:])):
+            row = connection.execute(
+                "SELECT * FROM onboarding_rate_limits WHERE rate_key=?", (key,)
+            ).fetchone()
+            if row and row["blocked_until"] and row["blocked_until"] > now.isoformat(timespec="seconds"):
+                allowed = False
+                continue
+            if not row or now - datetime.fromisoformat(row["window_started_at"]) > timedelta(minutes=30):
+                connection.execute(
+                    """INSERT INTO onboarding_rate_limits(rate_key,window_started_at,attempts,blocked_until)
+                       VALUES (?,?,1,NULL) ON CONFLICT(rate_key) DO UPDATE SET
+                       window_started_at=excluded.window_started_at,attempts=1,blocked_until=NULL""",
+                    (key, now.isoformat(timespec="seconds")),
+                )
+                continue
+            attempts = row["attempts"] + 1
+            blocked = (now + timedelta(minutes=30)).isoformat(timespec="seconds") if attempts > limit else None
+            connection.execute(
+                "UPDATE onboarding_rate_limits SET attempts=?,blocked_until=? WHERE rate_key=?",
+                (attempts, blocked, key),
+            )
+            if attempts > limit:
+                allowed = False
+        return allowed
+
     @bp.get("/school-network/register")
     def register_form():
         return render_template("school_network/register.html", **_registration_context())
@@ -329,6 +386,10 @@ def create_school_network_blueprint(connection_factory):
         connection = connection_factory()
         try:
             connection.execute("BEGIN IMMEDIATE")
+            if not _allow_public_registration(connection, data["contact_email"]):
+                connection.commit()
+                flash("Too many registration attempts. Please try again later.", "danger")
+                return render_template("school_network/register.html", **_registration_context(request.form)), 429
             if connection.execute("SELECT 1 FROM schools WHERE slug=?", (data["slug"],)).fetchone():
                 errors.append("That school identity is already registered. Choose another identity.")
             if data["institution_type"] == "group_affiliated":
@@ -389,11 +450,15 @@ def create_school_network_blueprint(connection_factory):
             return jsonify({"error": {"code": "invalid_json", "message": "A JSON object is required."}}), 400
         data, errors = _validate_school(payload)
         group_id = payload.get("group_id")
-        if errors:
-            return jsonify({"error": {"code": "validation_error", "messages": errors}}), 422
         connection = connection_factory()
         try:
             connection.execute("BEGIN IMMEDIATE")
+            if not _allow_public_registration(connection, data["contact_email"]):
+                connection.commit()
+                return jsonify({"error": {"code": "rate_limited", "message": "Too many registration attempts. Please try again later."}}), 429
+            if errors:
+                connection.rollback()
+                return jsonify({"error": {"code": "validation_error", "messages": errors}}), 422
             if connection.execute("SELECT 1 FROM schools WHERE slug=?", (data["slug"],)).fetchone():
                 return jsonify({"error": {"code": "identity_conflict", "message": "That school identity is already registered."}}), 409
             if data["institution_type"] == "group_affiliated":
@@ -584,6 +649,9 @@ def create_school_network_blueprint(connection_factory):
             return jsonify({"error": {"code": "invalid_action", "message": "Unsupported institution lifecycle action."}}), 422
         connection = connection_factory()
         try:
+            # Serialize lifecycle decisions so concurrent reviewers cannot both
+            # transition the same institution from a stale state.
+            connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
             if row is None:
                 abort(404)
@@ -658,8 +726,14 @@ def create_school_network_blueprint(connection_factory):
         code = _clean(payload.get("code"), 32).upper()
         name = _clean(payload.get("name"), 160)
         campus_type = _clean(payload.get("campus_type") or "standard", 40)
+        country_code = _clean(payload.get("country_code"), 8).upper()
+        contact_email = _clean(payload.get("contact_email"), 254).lower()
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,31}", code) or len(name) < 2:
             return jsonify({"error": {"code": "validation_error", "message": "Campus code and name are required and must be valid."}}), 422
+        if not campus_type or not _valid_optional_country_code(country_code):
+            return jsonify({"error": {"code": "validation_error", "message": "Campus type or country code is invalid."}}), 422
+        if not _valid_optional_email(contact_email):
+            return jsonify({"error": {"code": "validation_error", "message": "Enter a valid campus contact email address."}}), 422
         connection = connection_factory()
         try:
             school = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
@@ -674,8 +748,7 @@ def create_school_network_blueprint(connection_factory):
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (school_id, code, name, campus_type, _clean(payload.get("address_line1"), 180) or None,
                  _clean(payload.get("city"), 100) or None, _clean(payload.get("county"), 100) or None,
-                 _clean(payload.get("country_code"), 2).upper() or None,
-                 _clean(payload.get("contact_email"), 254).lower() or None,
+                 country_code or None, contact_email or None,
                  _clean(payload.get("contact_phone"), 40) or None,
                  1 if payload.get("is_main") is True else 0),
             )
@@ -705,13 +778,27 @@ def create_school_network_blueprint(connection_factory):
             return jsonify({"error": {"code": "validation_error", "message": "Invalid campus status."}}), 422
         if "name" in changes and len(_clean(changes["name"], 160)) < 2:
             return jsonify({"error": {"code": "validation_error", "message": "Campus name is required."}}), 422
+        if "campus_type" in changes and not _clean(changes["campus_type"], 40):
+            return jsonify({"error": {"code": "validation_error", "message": "Campus type is required."}}), 422
+        if "contact_email" in changes and not _valid_optional_email(_clean(changes["contact_email"], 254).lower()):
+            return jsonify({"error": {"code": "validation_error", "message": "Enter a valid campus contact email address."}}), 422
+        if "country_code" in changes and not _valid_optional_country_code(_clean(changes["country_code"], 8).upper()):
+            return jsonify({"error": {"code": "validation_error", "message": "Country code must contain two letters."}}), 422
         connection = connection_factory()
         try:
             campus = connection.execute(
-                "SELECT id FROM campuses WHERE id=? AND school_id=?", (campus_id, school_id)
+                "SELECT id, status FROM campuses WHERE id=? AND school_id=?", (campus_id, school_id)
             ).fetchone()
             if campus is None:
                 abort(404)
+            if "status" in changes:
+                allowed_campus_transitions = {
+                    "active": {"suspended", "archived"},
+                    "suspended": {"active", "archived"},
+                    "archived": set(),
+                }
+                if changes["status"] not in allowed_campus_transitions.get(campus["status"], set()):
+                    return jsonify({"error": {"code": "invalid_transition", "message": "That campus status transition is not allowed."}}), 409
             if access != "platform":
                 lifecycle = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
                 if lifecycle["lifecycle_status"] != "active":
@@ -722,7 +809,7 @@ def create_school_network_blueprint(connection_factory):
                 if key == "contact_email":
                     value = _clean(value, 254).lower() or None
                 elif key == "country_code":
-                    value = _clean(value, 2).upper() or None
+                    value = _clean(value, 8).upper() or None
                 elif key in {"name", "campus_type", "address_line1", "city", "county", "contact_phone"}:
                     value = _clean(value, 180) or None
                 assignments.append(key + "=?")
@@ -747,6 +834,9 @@ def create_school_network_blueprint(connection_factory):
         contact_type = _clean(payload.get("contact_type") or "general", 24)
         if contact_type not in {"general", "admissions", "principal", "owner", "finance", "technical", "other"}:
             return jsonify({"error": {"code": "validation_error", "message": "Invalid contact type."}}), 422
+        email = _clean(payload.get("email"), 254).lower()
+        if not _valid_optional_email(email):
+            return jsonify({"error": {"code": "validation_error", "message": "Enter a valid institutional contact email address."}}), 422
         campus_id = payload.get("campus_id")
         connection = connection_factory()
         try:
@@ -766,7 +856,7 @@ def create_school_network_blueprint(connection_factory):
                    (school_id, campus_id, contact_type, full_name, job_title, email, phone, is_primary)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (school_id, campus_id, contact_type, _clean(payload.get("full_name"), 160) or None,
-                 _clean(payload.get("job_title"), 100) or None, _clean(payload.get("email"), 254).lower() or None,
+                 _clean(payload.get("job_title"), 100) or None, email or None,
                  _clean(payload.get("phone"), 40) or None, 1 if payload.get("is_primary") is True else 0),
             )
             _audit(connection, "school_contact.created", school_id, details={"contact_id": cursor.lastrowid})
@@ -893,6 +983,7 @@ def create_school_network_blueprint(connection_factory):
         }
         connection = connection_factory()
         try:
+            connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
             if row is None:
                 abort(404)
