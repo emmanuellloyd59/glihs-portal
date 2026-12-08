@@ -371,7 +371,7 @@ def _validate_payload(payload, profile, services):
     if contact_email and not EMAIL_RE.fullmatch(contact_email):
         errors.append("Institutional contact email is invalid.")
     website_url = _clean(payload.get("website_url"), 255)
-    if website_url and not re.fullmatch(r"https?://[^\\s]+", website_url, re.I):
+    if website_url and not re.fullmatch(r"https?://[^\s]+", website_url, re.I):
         errors.append("Website URL must start with http:// or https://.")
 
     divisions, languages = [], []
