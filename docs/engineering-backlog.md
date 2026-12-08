@@ -15,7 +15,7 @@ This is the traceability index for architecture and governance work. Status refl
 
 | ID | Capability | Work item | ADR | Implementation / documents | Required tests or evidence | Acceptance criteria | Status |
 |---|---|---|---|---|---|---|---|
-| GOV-001 | Governance | Establish governance index, contributor workflow and standards | ADR-0001 | `CONTRIBUTING.md`, `docs/engineering-governance.md`, `docs/standards/*` | Review links, verify commands and CI descriptions against repo | Standards reflect current Flask/SQLite/unittest/GitHub Actions workflow; no unsupported tooling mandated | Implemented; PR verification pending |
+| GOV-001 | Governance | Establish governance index, contributor workflow and standards | ADR-0001 | `CONTRIBUTING.md`, `docs/engineering-governance.md`, `docs/standards/*` | Review links, verify commands and CI descriptions against repo | Standards reflect current Flask/SQLite/unittest/GitHub Actions workflow; no unsupported tooling mandated | Implemented; PR verification pending |\n| GOV-002 | Governance | Audit and complete Prompt 06 governance deliverables and the authoritative 60-prompt stage controls | ADR-0001–0007 | `docs/repository-governance-audit-2026-12-08.md`, `docs/security-governance-checklist.md`, `docs/technical-debt-register.md`, `docs/risk-management-register.md`, `docs/master-60-prompt-roadmap.md`, `docs/stage-completion-and-approval-gates.md` | Review source links, verify exact prompt sequence, reconcile PR/CI evidence, owner review | Existing PR #52 governance is retained; missing registers/roadmap/gates are supplied; limitations and open risks are explicit; no code/data/deploy changes | Implemented on docs branch; owner review pending |
 | ARC-001 | Architecture | Retain Flask modular monolith and define module dependency rules | ADR-0001 | `docs/architecture/adr/0001-*.md`, coding standards | Future import-boundary and route-compatibility tests | No new circular imports, global namespace injection or cross-module private-table access | Accepted direction; implementation pending |
 | TEN-001 | School Network | Enforce school tenant boundary across all reads/writes/joins/exports | ADR-0002 | Existing `app.py`, tenant/security docs; future `core/tenant_context.py` | Two-school positive/negative tests for every resource and mutation | School A cannot read/change School B; missing scope fails closed | In progress; not production-approved |
 | API-001 | Platform | Establish versioned API contracts when an external API is introduced | ADR-0003 | `docs/standards/api.md` | Contract, auth, validation, pagination and tenant tests | Existing HTML routes remain compatible; new external APIs documented/versioned | Standard defined; API implementation pending |
@@ -111,3 +111,16 @@ Do not mark an item verified based only on code presence, test names, or a previ
 - Added `tests/test_authorization.py` for least privilege, cross-tenant and cross-campus access, vertical/horizontal escalation, explicit-deny precedence, inactive memberships, unauthorized policy changes, grant delegation boundaries, organization inheritance and audit.
 - Existing account IDs, password hashes, account statuses and legacy user role constraint remain unchanged; additional membership roles map to a compatible legacy account role while membership role remains authoritative.
 - Remaining gates: full legacy route/service authorization audit, CI on final PR head, browser role walkthroughs, production migration rehearsal, PostgreSQL RLS, MFA/session/device hardening. No production migration, merge or deployment.
+
+
+## GOV-002 audit record
+
+- Audit baseline: `main` commit `2383cf212d47bc9f4a009fee4f22f16a48c493cf`.
+- Governance origin: merged PR #52. Existing governance, standards and ADRs were retained rather than duplicated.
+- Added repository audit, security checklist, technical-debt register, risk register, exact 60-prompt roadmap and stage completion/approval gates.
+- Verified main CI run #1432 succeeded on Python 3.11 and 3.14 for the audited main commit: https://github.com/emmanuellloyd59/glihs-portal/actions/runs/46087290436.
+- PR #72 latest inspected run failed with 27 errors in 334 tests; missing `school_website_domains` and `seo_json` in test database initialization. See https://github.com/emmanuellloyd59/glihs-portal/actions/runs/46319037763.
+- PR #51 remains an open draft on a separate base branch; PostgreSQL work remains isolated and disabled.
+- Branch-protection settings could not be verified because the GitHub API returned 403.
+- No application code, database, secrets, production data, merge or deployment was changed.
+- Prompt 06 acceptance remains pending owner review; Stage 2 expansion remains gated by Stage 1 approval.
