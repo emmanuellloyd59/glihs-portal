@@ -594,6 +594,9 @@ def create_school_network_blueprint(connection_factory):
             return jsonify({"error": {"code": "invalid_action", "message": "Unsupported institution lifecycle action."}}), 422
         connection = connection_factory()
         try:
+            # Serialize lifecycle decisions so concurrent reviewers cannot both
+            # transition the same institution from a stale state.
+            connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
             if row is None:
                 abort(404)
@@ -729,10 +732,18 @@ def create_school_network_blueprint(connection_factory):
         connection = connection_factory()
         try:
             campus = connection.execute(
-                "SELECT id FROM campuses WHERE id=? AND school_id=?", (campus_id, school_id)
+                "SELECT id, status FROM campuses WHERE id=? AND school_id=?", (campus_id, school_id)
             ).fetchone()
             if campus is None:
                 abort(404)
+            if "status" in changes:
+                allowed_campus_transitions = {
+                    "active": {"suspended", "archived"},
+                    "suspended": {"active", "archived"},
+                    "archived": set(),
+                }
+                if changes["status"] not in allowed_campus_transitions.get(campus["status"], set()):
+                    return jsonify({"error": {"code": "invalid_transition", "message": "That campus status transition is not allowed."}}), 409
             if access != "platform":
                 lifecycle = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
                 if lifecycle["lifecycle_status"] != "active":
@@ -917,6 +928,7 @@ def create_school_network_blueprint(connection_factory):
         }
         connection = connection_factory()
         try:
+            connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
             if row is None:
                 abort(404)
