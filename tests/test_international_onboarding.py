@@ -633,7 +633,19 @@ class InternationalOnboardingTests(unittest.TestCase):
         self.login_owner()
         queue = self.client.get("/api/v1/onboarding/duplicate-reviews")
         self.assertEqual(queue.status_code, 200)
-        self.assertTrue(any("website_domain" in item["match_signals"] for item in queue.get_json()["data"]))
+        review = next(item for item in queue.get_json()["data"]
+                      if item["reference"] == second["reference"])
+        self.assertIn("website_domain", review["match_signals"])
+        resolved = self.client.post(
+            f"/api/v1/onboarding/duplicate-reviews/{review['id']}",
+            json={"decision":"not_duplicate","note":"Reviewed as a separate institution."},
+        )
+        self.assertEqual(resolved.status_code, 200, resolved.get_data(as_text=True))
+        resubmitted = self.client.post(
+            "/api/v1/onboarding/applications/" + second["reference"] + "/submit",
+            json={"resume_token":second["resume_token"]},
+        )
+        self.assertEqual(resubmitted.status_code, 202, resubmitted.get_data(as_text=True))
 
 
 if __name__ == "__main__":
