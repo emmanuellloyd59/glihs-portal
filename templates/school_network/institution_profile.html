@@ -91,7 +91,9 @@
       const result = await api("/api/v1/schools/" + schoolId + "/institution-profile");
       const school = result.institution, profile = result.profile;
       textFields.forEach(key => {
-        const value = key === "display_name" ? profile.display_name : key === "establishment_date" ? profile.establishment_date : school[key];
+        const value = key === "display_name" ? profile.display_name :
+          key === "establishment_date" ? profile.establishment_date :
+          key === "education_system" ? profile.education_system : school[key];
         if ($(key)) $(key).value = value || "";
         initial[key] = value || "";
       });
