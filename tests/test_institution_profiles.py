@@ -115,6 +115,17 @@ class InstitutionProfileTests(unittest.TestCase):
         self.assertEqual(versions.status_code, 200)
         self.assertEqual([row["version"] for row in versions.get_json()["data"]], [2, 1])
 
+    def test_legacy_platform_profile_updates_are_versioned(self):
+        self.login_platform_owner()
+        response = self.client.patch(
+            f"/api/v1/schools/{self.school_a}",
+            json={"description": "Updated institutional description"},
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        versions = self.client.get(f"/api/v1/schools/{self.school_a}/profile-versions")
+        self.assertEqual(versions.status_code, 200)
+        self.assertEqual([row["version"] for row in versions.get_json()["data"]], [2, 1])
+
     def test_sensitive_identity_change_requires_platform_review(self):
         self.login_school_admin()
         response = self.client.patch(
