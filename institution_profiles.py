@@ -172,6 +172,17 @@ def _record_version(connection, school_id, actor_id, reason):
         "SELECT version FROM school_institution_profiles WHERE school_id=?",
         (school_id,),
     ).fetchone()
+    if profile and not connection.execute(
+        "SELECT 1 FROM school_profile_versions WHERE school_id=? LIMIT 1",
+        (school_id,),
+    ).fetchone():
+        connection.execute(
+            """INSERT INTO school_profile_versions
+               (school_id,version,snapshot_json,change_reason)
+               VALUES (?,?,?,'baseline')""",
+            (school_id, profile["version"],
+             json.dumps(_snapshot(connection, school_id), sort_keys=True)),
+        )
     next_version = (profile["version"] if profile else 0) + 1
     connection.execute(
         """UPDATE school_institution_profiles SET version=?,updated_at=CURRENT_TIMESTAMP
