@@ -278,6 +278,18 @@ class SchoolNetworkTests(unittest.TestCase):
         self.assertEqual(invalid.status_code, 422)
 
 
+    def test_legacy_public_registration_endpoint_uses_shared_email_rate_limit(self):
+        responses = [
+            self.client.post(
+                "/api/v1/schools",
+                json=self.registration_payload(slug=f"rate-limit-school-{index}"),
+            )
+            for index in range(9)
+        ]
+        self.assertTrue(all(response.status_code == 202 for response in responses[:8]))
+        self.assertEqual(responses[8].status_code, 429)
+
+
     def test_campus_and_contact_fields_reject_invalid_country_codes_and_emails(self):
         self.login("school_admin_a", "school-admin-password")
         invalid_country = self.client.post("/api/v1/schools/1/campuses", json={
