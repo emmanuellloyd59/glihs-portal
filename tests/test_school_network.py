@@ -278,5 +278,46 @@ class SchoolNetworkTests(unittest.TestCase):
         self.assertEqual(invalid.status_code, 422)
 
 
+    def test_campus_and_contact_fields_reject_invalid_country_codes_and_emails(self):
+        self.login("school_admin_a", "school-admin-password")
+        invalid_country = self.client.post("/api/v1/schools/1/campuses", json={
+            "code": "BAD-COUNTRY", "name": "Invalid Country Campus", "country_code": "USA"
+        })
+        invalid_email = self.client.post("/api/v1/schools/1/campuses", json={
+            "code": "BAD-EMAIL", "name": "Invalid Email Campus", "contact_email": "not-an-email"
+        })
+        self.assertEqual(invalid_country.status_code, 422)
+        self.assertEqual(invalid_email.status_code, 422)
+
+        created = self.client.post("/api/v1/schools/1/campuses", json={
+            "code": "VALID-01", "name": "Valid Campus", "country_code": "LR",
+            "contact_email": "campus@example.edu"
+        })
+        self.assertEqual(created.status_code, 201)
+        campus_id = created.get_json()["data"]["id"]
+        bad_update = self.client.patch(
+            f"/api/v1/schools/1/campuses/{campus_id}",
+            json={"contact_email": "invalid-address", "country_code": "LBR"},
+        )
+        self.assertEqual(bad_update.status_code, 422)
+        bad_contact = self.client.post("/api/v1/schools/1/contacts", json={
+            "contact_type": "admissions", "email": "invalid-address"
+        })
+        self.assertEqual(bad_contact.status_code, 422)
+
+        connection = portal.get_db_connection()
+        try:
+            campus = connection.execute(
+                "SELECT contact_email, country_code FROM campuses WHERE id=?", (campus_id,)
+            ).fetchone()
+            self.assertEqual(campus["contact_email"], "campus@example.edu")
+            self.assertEqual(campus["country_code"], "LR")
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM campuses WHERE school_id=1 AND code IN ('BAD-COUNTRY','BAD-EMAIL')"
+            ).fetchone()[0], 0)
+        finally:
+            connection.close()
+
+
 if __name__ == "__main__":
     unittest.main()
