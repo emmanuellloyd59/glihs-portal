@@ -4,11 +4,13 @@ This module deliberately uses the application's existing SQLite connection
 factory and Flask-Login identity. It adds tenant metadata and workflows without
 replacing legacy school IDs or changing existing student/account records.
 """
+import hashlib
+import hmac
 import json
 import re
 import sqlite3
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
@@ -150,6 +152,14 @@ def initialize_school_network_schema(connection_factory):
         connection.execute("CREATE INDEX IF NOT EXISTS idx_school_contacts_school ON school_contacts(school_id, status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_school_group_memberships_group ON school_group_memberships(group_id, school_id)")
         connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_campuses_one_main ON campuses(school_id) WHERE is_main=1")
+        # Share the onboarding limiter so legacy registration endpoints cannot
+        # bypass the international wizard's abuse controls.
+        connection.execute("""CREATE TABLE IF NOT EXISTS onboarding_rate_limits (
+            rate_key TEXT PRIMARY KEY,
+            window_started_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            blocked_until TEXT
+        )""")
         connection.commit()
     except Exception:
         connection.rollback()
@@ -324,6 +334,43 @@ def create_school_network_blueprint(connection_factory):
         return {"classifications": sorted(CLASSIFICATIONS), "ownership_types": sorted(OWNERSHIP_TYPES),
                 "groups": groups, "form_data": form_data}
 
+    def _registration_rate_key(value):
+        secret = str(current_app.config["SECRET_KEY"]).encode("utf-8")
+        return hmac.new(secret, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def _allow_public_registration(connection, email=""):
+        """Apply the same 30-minute IP/email limits as the onboarding wizard."""
+        now = datetime.now(timezone.utc)
+        keys = [_registration_rate_key("ip|" + (request.remote_addr or "unknown"))]
+        normalized_email = _clean(email, 254).lower()
+        if normalized_email and re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", normalized_email):
+            keys.append(_registration_rate_key("email|" + normalized_email))
+        allowed = True
+        for key, limit in ((keys[0], 20), *((key, 8) for key in keys[1:])):
+            row = connection.execute(
+                "SELECT * FROM onboarding_rate_limits WHERE rate_key=?", (key,)
+            ).fetchone()
+            if row and row["blocked_until"] and row["blocked_until"] > now.isoformat(timespec="seconds"):
+                allowed = False
+                continue
+            if not row or now - datetime.fromisoformat(row["window_started_at"]) > timedelta(minutes=30):
+                connection.execute(
+                    """INSERT INTO onboarding_rate_limits(rate_key,window_started_at,attempts,blocked_until)
+                       VALUES (?,?,1,NULL) ON CONFLICT(rate_key) DO UPDATE SET
+                       window_started_at=excluded.window_started_at,attempts=1,blocked_until=NULL""",
+                    (key, now.isoformat(timespec="seconds")),
+                )
+                continue
+            attempts = row["attempts"] + 1
+            blocked = (now + timedelta(minutes=30)).isoformat(timespec="seconds") if attempts > limit else None
+            connection.execute(
+                "UPDATE onboarding_rate_limits SET attempts=?,blocked_until=? WHERE rate_key=?",
+                (attempts, blocked, key),
+            )
+            if attempts > limit:
+                allowed = False
+        return allowed
+
     @bp.get("/school-network/register")
     def register_form():
         return render_template("school_network/register.html", **_registration_context())
@@ -339,6 +386,10 @@ def create_school_network_blueprint(connection_factory):
         connection = connection_factory()
         try:
             connection.execute("BEGIN IMMEDIATE")
+            if not _allow_public_registration(connection, data["contact_email"]):
+                connection.commit()
+                flash("Too many registration attempts. Please try again later.", "danger")
+                return render_template("school_network/register.html", **_registration_context(request.form)), 429
             if connection.execute("SELECT 1 FROM schools WHERE slug=?", (data["slug"],)).fetchone():
                 errors.append("That school identity is already registered. Choose another identity.")
             if data["institution_type"] == "group_affiliated":
@@ -399,11 +450,15 @@ def create_school_network_blueprint(connection_factory):
             return jsonify({"error": {"code": "invalid_json", "message": "A JSON object is required."}}), 400
         data, errors = _validate_school(payload)
         group_id = payload.get("group_id")
-        if errors:
-            return jsonify({"error": {"code": "validation_error", "messages": errors}}), 422
         connection = connection_factory()
         try:
             connection.execute("BEGIN IMMEDIATE")
+            if not _allow_public_registration(connection, data["contact_email"]):
+                connection.commit()
+                return jsonify({"error": {"code": "rate_limited", "message": "Too many registration attempts. Please try again later."}}), 429
+            if errors:
+                connection.rollback()
+                return jsonify({"error": {"code": "validation_error", "messages": errors}}), 422
             if connection.execute("SELECT 1 FROM schools WHERE slug=?", (data["slug"],)).fetchone():
                 return jsonify({"error": {"code": "identity_conflict", "message": "That school identity is already registered."}}), 409
             if data["institution_type"] == "group_affiliated":
