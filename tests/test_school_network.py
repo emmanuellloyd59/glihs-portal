@@ -300,6 +300,14 @@ class SchoolNetworkTests(unittest.TestCase):
             json={"contact_email": "invalid-address", "country_code": "LBR"},
         )
         self.assertEqual(bad_update.status_code, 422)
+        archived = self.client.patch(
+            f"/api/v1/schools/1/campuses/{campus_id}", json={"status": "archived"}
+        )
+        self.assertEqual(archived.status_code, 200)
+        invalid_reactivation = self.client.patch(
+            f"/api/v1/schools/1/campuses/{campus_id}", json={"status": "active"}
+        )
+        self.assertEqual(invalid_reactivation.status_code, 409)
         bad_contact = self.client.post("/api/v1/schools/1/contacts", json={
             "contact_type": "admissions", "email": "invalid-address"
         })
