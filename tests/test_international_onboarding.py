@@ -442,14 +442,9 @@ class InternationalOnboardingTests(unittest.TestCase):
             ).lastrowid
             existing_user_id = connection.execute(
                 """INSERT INTO users(username,full_name,email,password_hash,role,status,is_super_admin,school_id)
-                   VALUES ('existing-admin','Existing Admin','existing-admin@example.test',?,'school_admin','active',0,?)""",
-                (generate_password_hash("existing-admin-password-2026"), school_id),
+                   VALUES ('existing-admin','Existing Admin','existing-admin@example.test',?,'school_admin','active',0,NULL)""",
+                (generate_password_hash("existing-admin-password-2026"),),
             ).lastrowid
-            connection.execute(
-                """INSERT INTO school_memberships(user_id,school_id,role,status,is_primary,accepted_at)
-                   VALUES (?,?,'school_admin','active',1,CURRENT_TIMESTAMP)""",
-                (existing_user_id, school_id),
-            )
             connection.commit()
         finally:
             connection.close()
@@ -530,7 +525,7 @@ class InternationalOnboardingTests(unittest.TestCase):
         finally:
             connection.close()
         revoked = self.client.delete(
-            f"/api/v1/onboarding/schools/{school_id}/invitations/{invitation['id']}"
+            f"/api/v1/onboarding/schools/{school_id}/invitations/new_account/{invitation['id']}"
         )
         self.assertEqual(revoked.status_code, 200, revoked.get_data(as_text=True))
         accepted = self.client.post(
@@ -538,6 +533,40 @@ class InternationalOnboardingTests(unittest.TestCase):
             json={"token":token,"password":"strong-revoked-admin-password-2026"},
         )
         self.assertEqual(accepted.status_code, 404)
+
+    def test_existing_account_invitation_can_be_revoked(self):
+        self.login_owner()
+        connection = portal.get_db_connection()
+        try:
+            school_id = connection.execute(
+                """INSERT INTO schools(name,slug,status,lifecycle_status,country_code)
+                   VALUES ('Existing Revocation School','existing-revocation-school','active','active','LR')"""
+            ).lastrowid
+            connection.execute(
+                """INSERT INTO users(username,full_name,email,password_hash,role,status,is_super_admin,school_id)
+                   VALUES ('revoke-existing','Existing Revoke','revoke-existing@example.test',?,'school_admin','active',0,NULL)""",
+                (generate_password_hash("revoke-existing-password-2026"),),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        invite = self.client.post(
+            f"/api/v1/onboarding/schools/{school_id}/invite-administrator",
+            json={"email":"revoke-existing@example.test","full_name":"Existing Revoke"},
+        )
+        self.assertEqual(invite.status_code, 202)
+        connection = portal.get_db_connection()
+        try:
+            invitation = connection.execute(
+                "SELECT id FROM membership_invitations WHERE school_id=? AND email=?",
+                (school_id,"revoke-existing@example.test"),
+            ).fetchone()
+        finally:
+            connection.close()
+        revoked = self.client.delete(
+            f"/api/v1/onboarding/schools/{school_id}/invitations/existing_account_link/{invitation['id']}"
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.get_data(as_text=True))
 
     def test_country_configuration_supports_categories_divisions_languages_and_documents(self):
         self.login_owner()
