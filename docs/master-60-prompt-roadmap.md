@@ -24,7 +24,7 @@
 | 02 | Master Platform Architecture Design | Prepared; formal review pending |
 | 03 | Multi-Tenant Database and Data Isolation Architecture | Prepared; formal review pending |
 | 04 | Core Domain Model and Database Relationship Engineering | Prepared; formal review pending |
-| 05 | Modular Application Architecture and Service Boundaries | Prepared; formal review pending |
+| 05 | Modular Application Architecture and Flask Module Boundaries | Prepared; formal review pending |
 | 06 | Platform Governance, Engineering Standards and Technical Roadmap | In progress; supplementary deliverables prepared on this branch |
 
 **Dependencies:** Existing-system audit and all Stage 1 architecture decisions.  
