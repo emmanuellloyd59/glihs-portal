@@ -199,7 +199,7 @@ The following describes intended business cardinality. “Many” relationships 
 | Class/subject | scheduled in | Timetable entry | 1 to many | Teacher and class/subject scope are same-school |
 | Homework assignment | receives | Homework submission | 1 to many | One submission per learner/assignment unless a versioning policy explicitly allows resubmission |
 | Assessment | has | Scores/results/events | 1 to many | Student and assessment share school and academic scope |
-| Student | has | Fee balance/payment | 1 to many | Payment student and school owner must match |
+| Student | has | Student fee balance and payment transactions | 1 to many | Both are student/year-scoped concepts; current schema does not define a direct payment-to-balance foreign key |
 | School | has | Subscription/invoice/entitlement | 1 to many | Subscription plan is global; billing record belongs to one school |
 
 The table expresses the domain contract, not a guarantee that every current SQLite foreign key enforces it. Prompt 03 identified legacy single-column foreign keys and other gaps; these remain implementation and migration work.
@@ -314,7 +314,7 @@ This section is deliberately candid: domain relationships are not uniformly enfo
 | Legacy `students` has a globally unique admission number in its original declaration | Admission-number uniqueness may need to become school-scoped only after compatibility analysis; do not drop global uniqueness blindly | Prompt 05 / later migration plan |
 | Legacy `parent_student_links` and `student_guardians.parent_user_id` both represent parent/student association | Duplicate relationship sources can disagree on verification, consent and access | Student Information module owner; define one canonical authorization path |
 | Core student-owned tables often reference `students(id)` alone while also storing `school_id` | A row may have a tenant key that does not prove its referenced student belongs to that tenant | Prompt 05 and later constraint migration |
-| `finance_payments` stores `school_id` and `student_id`, but its declared FK references student ID alone | Same-school student/payment consistency is not guaranteed by that FK declaration | Finance module owner |
+| `student_finances` is declared with `student_id` and `academic_year` (its school ownership is added/backfilled by later initialization logic); `finance_payments` stores `school_id`, `student_id` and `academic_year`, but its declared FK references student ID alone | The balance and payment are not connected by a direct FK/allocation record; same-school and same-year consistency is not guaranteed by the payment FK declaration | Finance module owner |
 | Academic tables include school IDs but many references are single-column IDs | Same-school year/level/class/section/subject consistency must be checked for each relationship | Academic Structure module owner |
 | `course_enrollments` links student, section, subject, year and optional period | All referenced entities must belong to the same school and academic scope; verify DB constraints/triggers and service checks | Academic Structure module owner |
 | Staff module has composite FKs for several profile/employment relations, while responsibilities also reference subjects | Verify all staff-to-subject/class/campus links have same-school enforcement | Staff module owner |
@@ -355,13 +355,13 @@ erDiagram
     SCHOOL ||--o{ ASSESSMENT : defines
     ASSESSMENT ||--o{ ASSESSMENT_SCORE : records
     STUDENT ||--o{ ASSESSMENT_SCORE : earns
-    STUDENT ||--o{ STUDENT_FINANCE : owes
-    STUDENT_FINANCE ||--o{ FINANCE_PAYMENT : receives
+    STUDENT ||--o{ STUDENT_FINANCE : has_balance
+    STUDENT ||--o{ FINANCE_PAYMENT : has_payment
     SCHOOL ||--o{ SCHOOL_SUBSCRIPTION : contracts
     SUBSCRIPTION_PLAN ||--o{ SCHOOL_SUBSCRIPTION : offers
 ```
 
-The diagram is a conceptual map. Names such as `STUDENT_ADMISSION_HISTORY`, `ASSESSMENT` and `SCHOOL_SUBSCRIPTION` represent domain concepts and are not assertions that identically named tables exist. Use the entity catalog and current-source inventory for actual implementation names.
+The diagram is a conceptual map. Names such as `STUDENT_ADMISSION_HISTORY`, `ASSESSMENT` and `SCHOOL_SUBSCRIPTION` represent domain concepts and are not assertions that identically named tables exist. In particular, the two student-finance relationships shown are independent: the current schema has no direct payment-to-balance foreign key or explicit allocation entity, even though the application flow updates the balance when recording a payment. Use the entity catalog and current-source inventory for actual implementation names.
 
 ## 11. Implementation sequence and migration safety
 
