@@ -25,6 +25,7 @@ PUBLIC_FIELDS = {
     "display_name", "description", "institution_type", "classification",
     "country_code", "region", "city", "website_url", "contact_email",
     "contact_phone", "educational_levels", "instruction_languages",
+    "education_system", "curriculum_references", "institution_services",
 }
 SENSITIVE_SCHOOL_FIELDS = {
     "name", "legal_name", "institution_type", "classification",
