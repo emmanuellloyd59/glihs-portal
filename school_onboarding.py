@@ -818,19 +818,59 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
             return _json_error("validation_error","Requirements must be a small JSON object.",422)
         if any(not isinstance(k,str) or not (isinstance(v,(str,bool,int)) or (k == 'required_fields' and isinstance(v,list) and all(isinstance(x,str) for x in v))) for k,v in requirements.items()):
             return _json_error("validation_error","Requirement settings must use simple key/value fields.",422)
+        category_values = payload.get("institution_categories", [])
+        division_values = payload.get("administrative_divisions", [])
+        language_values = payload.get("supported_languages", [])
+        document_values = payload.get("document_requirements", [])
+        allowed_categories = {
+            "early_childhood","primary","secondary","combined","vocational","technical",
+            "tertiary","special_education","other"
+        }
+        for field, values, maximum in (
+            ("institution_categories", category_values, 9),
+            ("administrative_divisions", division_values, 100),
+            ("supported_languages", language_values, 40),
+            ("document_requirements", document_values, 30),
+        ):
+            if not isinstance(values, list) or len(values) > maximum or any(
+                not isinstance(value, str) or not value.strip() or len(value.strip()) > 100
+                for value in values
+            ):
+                return _json_error("validation_error",field+" must be a bounded list of text values.",422)
+        if category_values and not set(category_values).issubset(allowed_categories):
+            return _json_error("validation_error","One or more institution categories are unsupported.",422)
+        date_format = _clean(payload.get("date_format") or "YYYY-MM-DD", 32)
+        phone_format_hint = _clean(payload.get("phone_format_hint"), 100)
+        if not date_format:
+            return _json_error("validation_error","A date format label is required.",422)
         connection = connection_factory()
         try:
             connection.execute(
                 """INSERT INTO country_requirement_profiles
-                   (country_code,country_name,region_label,region_required,registration_number_required,requirements_json,active,version,updated_at)
-                   VALUES (?,?,?,?,?,?,1,1,CURRENT_TIMESTAMP)
+                   (country_code,country_name,region_label,region_required,registration_number_required,
+                    requirements_json,administrative_divisions_json,institution_categories_json,
+                    supported_languages_json,document_requirements_json,date_format,phone_format_hint,
+                    active,version,updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,1,CURRENT_TIMESTAMP)
                    ON CONFLICT(country_code) DO UPDATE SET country_name=excluded.country_name,
                    region_label=excluded.region_label,region_required=excluded.region_required,
                    registration_number_required=excluded.registration_number_required,
-                   requirements_json=excluded.requirements_json,active=1,version=country_requirement_profiles.version+1,
+                   requirements_json=excluded.requirements_json,
+                   administrative_divisions_json=excluded.administrative_divisions_json,
+                   institution_categories_json=excluded.institution_categories_json,
+                   supported_languages_json=excluded.supported_languages_json,
+                   document_requirements_json=excluded.document_requirements_json,
+                   date_format=excluded.date_format,phone_format_hint=excluded.phone_format_hint,
+                   active=1,version=country_requirement_profiles.version+1,
                    updated_at=CURRENT_TIMESTAMP""",
                 (code,name,region_label,1 if payload.get("region_required") else 0,
-                 1 if payload.get("registration_number_required") else 0,json.dumps(requirements,sort_keys=True)),
+                 1 if payload.get("registration_number_required") else 0,
+                 json.dumps(requirements,sort_keys=True),
+                 json.dumps(list(dict.fromkeys(x.strip() for x in division_values))),
+                 json.dumps(list(dict.fromkeys(category_values))),
+                 json.dumps(list(dict.fromkeys(x.strip() for x in language_values))),
+                 json.dumps(list(dict.fromkeys(x.strip() for x in document_values))),
+                 date_format,phone_format_hint),
             )
             _record_event(connection,None,None,int(current_user.id),"country.requirements_updated",
                           {"country_code":code,"region_required":bool(payload.get("region_required")),
