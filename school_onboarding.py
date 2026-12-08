@@ -1122,6 +1122,18 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
                 return _json_error("account_email_mismatch","Use the email address already verified on the existing account.",409)
             if existing and (existing["status"] != "active" or existing["is_super_admin"]):
                 return _json_error("account_not_eligible","This account cannot be invited as an institutional administrator.",409)
+            if existing:
+                existing_membership = connection.execute(
+                    """SELECT role,status FROM school_memberships
+                       WHERE user_id=? AND school_id=? AND campus_id IS NULL""",
+                    (existing["id"],school_id),
+                ).fetchone()
+                if existing_membership:
+                    return _json_error(
+                        "membership_exists",
+                        "This account already has a school-level membership. Manage that membership instead of issuing another invitation.",
+                        409,
+                    )
             token = secrets.token_urlsafe(40)
             expires = _stamp(_now()+timedelta(hours=72))
             if existing:
