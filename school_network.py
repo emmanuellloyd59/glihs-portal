@@ -216,7 +216,7 @@ def _clean(value, limit=255):
 
 def _valid_optional_email(value):
     """Accept an omitted email or a syntactically plausible address."""
-    return not value or bool(re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value))
+    return not value or bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value))
 
 
 def _valid_optional_country_code(value):
@@ -343,7 +343,7 @@ def create_school_network_blueprint(connection_factory):
         now = datetime.now(timezone.utc)
         keys = [_registration_rate_key("ip|" + (request.remote_addr or "unknown"))]
         normalized_email = _clean(email, 254).lower()
-        if normalized_email and re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", normalized_email):
+        if normalized_email and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized_email):
             keys.append(_registration_rate_key("email|" + normalized_email))
         allowed = True
         for key, limit in ((keys[0], 20), *((key, 8) for key in keys[1:])):
