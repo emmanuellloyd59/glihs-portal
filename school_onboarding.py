@@ -1122,26 +1122,27 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
         finally:
             connection.close()
 
-    @bp.delete("/api/v1/onboarding/schools/<int:school_id>/invitations/<int:invitation_id>")
+    @bp.delete("/api/v1/onboarding/schools/<int:school_id>/invitations/<invitation_type>/<int:invitation_id>")
     @login_required
-    def revoke_administrator_invitation(school_id, invitation_id):
+    def revoke_administrator_invitation(school_id, invitation_type, invitation_id):
         from authorization import require_permission
         require_permission("platform.manage_operators", connection_factory)
         connection = connection_factory()
         try:
             connection.execute("BEGIN IMMEDIATE")
-            invitation = connection.execute(
-                """SELECT id FROM school_admin_invitations
-                   WHERE id=? AND school_id=? AND accepted_at IS NULL AND revoked_at IS NULL""",
-                (invitation_id,school_id),
-            ).fetchone()
-            if invitation:
+            if invitation_type == "new_account":
+                invitation = connection.execute(
+                    """SELECT id FROM school_admin_invitations
+                       WHERE id=? AND school_id=? AND accepted_at IS NULL AND revoked_at IS NULL""",
+                    (invitation_id,school_id),
+                ).fetchone()
+                if invitation is None:
+                    abort(404)
                 connection.execute(
                     "UPDATE school_admin_invitations SET revoked_at=CURRENT_TIMESTAMP WHERE id=?",
                     (invitation_id,),
                 )
-                invitation_type = "new_account"
-            else:
+            elif invitation_type == "existing_account_link":
                 invitation = connection.execute(
                     """SELECT id FROM membership_invitations
                        WHERE id=? AND school_id=? AND status='pending'""",
@@ -1153,7 +1154,8 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
                     "UPDATE membership_invitations SET status='revoked' WHERE id=?",
                     (invitation_id,),
                 )
-                invitation_type = "existing_account_link"
+            else:
+                return _json_error("invalid_invitation_type","Choose new_account or existing_account_link.",422)
             _record_event(connection,None,school_id,int(current_user.id),
                           "administrator.invitation_revoked",
                           {"invitation_id":invitation_id,"invitation_type":invitation_type})
