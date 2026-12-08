@@ -88,7 +88,7 @@ A one-to-one profile row is initialized for existing institutions and for newly 
 
 Changes to institution name, legal name, institution category/classification, ownership, owner, registration identifier, country and official contact email are staged in `school_profile_change_requests` when requested by a school-scoped administrator. A platform owner must approve or reject the request. The older school profile PATCH route rejects school-scoped attempts to bypass this review path.
 
-Other allowed profile extension fields and non-sensitive profile fields are validated server-side and recorded in version history and the School Network audit log.
+Other allowed profile extension fields and non-sensitive profile fields are validated server-side and recorded in version history and the School Network audit log. A scoped administration page is available at `/school-network/institutions/{school_id}/profile`; it edits profile fields and displays version history.
 
 ## 5. International configuration
 
@@ -203,7 +203,7 @@ The profile table has a `logo_asset_key` placeholder only; it is not an upload f
 | High | New administrator invitations could not be revoked | Added explicit revocation for both invitation types | Verify revocation and token replay tests |
 | High | Sensitive identity fields could be changed through legacy profile PATCH | School-scoped changes now require reviewed profile-change request | Review role/scope combinations |
 | High | Duplicate screening was narrow and had no reviewer queue | Added normalized signals and private review queue | Fuzzy matching/external registry review remain future work |
-| Medium | Institution profile missed education attributes and version history | Added additive profile extension and snapshots | UI for full institutional profile administration remains limited |
+| Medium | Institution profile missed education attributes and version history | Added additive profile extension, snapshots and scoped administration page | Full campus-level profile administration remains separate |
 | Medium | Country profile had limited configuration | Added categories, divisions, languages, document labels, date/phone guidance | Full localization and jurisdictional legal review remain |
 | High / blocked | Supporting-document upload absent | Deliberately not implemented without private storage and scanning | Approve storage architecture and security controls before implementation |
 | Medium | Contact email changes had no verification workflow | Sensitive change now requires platform review | Add separate contact re-verification before treating contact as verified |
@@ -244,7 +244,7 @@ on Python 3.11 and 3.14. CI results must be checked against the latest branch he
 | Initial administrator ownership | New and existing-account paths implemented; test verification pending |
 | Duplicate detection | Expanded and review queue implemented; test verification pending |
 | Institutional profiles defined | Additive profile extension implemented |
-| Profile updates controlled and auditable | Version history and sensitive review implemented; test verification pending |
+| Profile updates controlled and auditable | Version history, sensitive review and scoped profile page implemented; test verification pending |
 | Tenant isolation enforced and tested | Focused profile endpoint tests added; full platform certification remains open |
 | Existing records/workflows compatible | Additive SQLite changes; full regression verification pending |
 | Verified issues corrected or documented | Findings and residual actions documented |
