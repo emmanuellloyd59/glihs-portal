@@ -7,7 +7,7 @@ import json
 import re
 from datetime import date
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify, render_template, request
 from flask_login import current_user, login_required
 
 
@@ -223,6 +223,12 @@ def create_institution_profile_blueprint(connection_factory):
     def _access(school_id, permission):
         from school_network import _school_access
         return _school_access(school_id, connection_factory, permission)
+
+    @bp.get("/school-network/institutions/<int:school_id>/profile")
+    @login_required
+    def institution_profile_page(school_id):
+        _access(school_id, "school.manage_profile")
+        return render_template("school_network/institution_profile.html", school_id=school_id)
 
     @bp.get("/api/v1/schools/<int:school_id>/institution-profile")
     @login_required
