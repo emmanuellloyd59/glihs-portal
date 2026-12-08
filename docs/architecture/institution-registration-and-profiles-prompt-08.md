@@ -88,7 +88,7 @@ A one-to-one profile row is initialized for existing institutions and for newly 
 
 Changes to institution name, legal name, institution category/classification, ownership, owner, registration identifier, country and official contact email are staged in `school_profile_change_requests` when requested by a school-scoped administrator. A platform owner must approve or reject the request. The older school profile PATCH route rejects school-scoped attempts to bypass this review path.
 
-Other allowed profile extension fields and non-sensitive profile fields are validated server-side and recorded in version history and the School Network audit log. A scoped administration page is available at `/school-network/institutions/{school_id}/profile`; it edits profile fields and displays version history.
+Other allowed profile extension fields and non-sensitive profile fields are validated server-side and recorded in version history and the School Network audit log. The legacy school PATCH endpoint also records profile versions when the profile schema is initialized. A scoped administration page is available at `/school-network/institutions/{school_id}/profile`; it edits profile fields and displays version history.
 
 ## 5. International configuration
 
