@@ -39,7 +39,7 @@
 
 | # | Authoritative prompt title | Prompt status |
 |---|---|---|
-| 07 | School Network Management Architecture | Planned; related code exists, prompt acceptance pending |
+| 07 | School Network Management Architecture | In progress; existing-system audit, scoped hardening and design deliverable on `feature/prompt-07-school-network-audit-hardening` |
 | 08 | Institution Registration and Institutional Profiles | Planned; related code exists, prompt acceptance pending |
 | 09 | School, Organization and Campus Hierarchy Management | Planned; related code exists, prompt acceptance pending |
 | 10 | Institution Verification, Approval and Activation Workflows | Planned; related code exists, prompt acceptance pending |
