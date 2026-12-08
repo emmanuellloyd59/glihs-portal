@@ -183,19 +183,20 @@ def _require_platform_permission(connection_factory, permission):
 
 
 def _school_access(school_id, connection_factory, permission="school.manage_profile"):
-    """Authorize by scoped RBAC/ABAC and re-check the tenant lifecycle."""
+    """Authorize platform owners globally and school users within their tenant."""
     if not current_user.is_authenticated:
         abort(401)
-    # Conceal other tenants' identifiers from school-scoped users: the
-    # response is identical whether a foreign school exists or not.
-    if not _is_platform_owner():
-        actor_school_id = getattr(current_user, "school_id", None)
-        if actor_school_id is None or int(actor_school_id) != int(school_id):
-            abort(404)
-    from authorization import require_permission
-    require_permission(permission, connection_factory, school_id=school_id)
+    # A verified platform owner is the top-level tenant administrator; do not
+    # require that account to also hold a school-scoped permission grant.
     if _is_platform_owner():
         return "platform"
+    # Conceal other tenants' identifiers from school-scoped users: the
+    # response is identical whether a foreign school exists or not.
+    actor_school_id = getattr(current_user, "school_id", None)
+    if actor_school_id is None or int(actor_school_id) != int(school_id):
+        abort(404)
+    from authorization import require_permission
+    require_permission(permission, connection_factory, school_id=school_id)
     connection = connection_factory()
     try:
         school = connection.execute(
