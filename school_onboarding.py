@@ -47,6 +47,58 @@ def _token_hash(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _normalize_identity(value):
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return "".join(character for character in normalized if character.isalnum())
+
+
+def _website_identity(value):
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    parsed = urlparse(value if "://" in value else "https://" + value)
+    host = (parsed.hostname or "").casefold()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _find_duplicate_candidates(connection, country_code, payload):
+    """Return candidate IDs and signal names; never merge or expose candidates publicly."""
+    rows = connection.execute(
+        """SELECT id,name,registration_number,contact_email,contact_phone,
+                  website_url,address_line1,city
+           FROM schools WHERE country_code=? OR country_code IS NULL""",
+        (country_code,),
+    ).fetchall()
+    candidate = {
+        "name": _normalize_identity(payload.get("name")),
+        "registration": _normalize_identity(payload.get("registration_number")),
+        "email": _normalize_identity(payload.get("contact_email")),
+        "phone": _normalize_identity(payload.get("contact_phone")),
+        "website": _website_identity(payload.get("website_url")),
+        "address": _normalize_identity(payload.get("address_line1")),
+        "city": _normalize_identity(payload.get("city")),
+    }
+    matches = []
+    for row in rows:
+        signals = []
+        if candidate["name"] and candidate["name"] == _normalize_identity(row["name"]):
+            signals.append("institution_name")
+        if candidate["registration"] and candidate["registration"] == _normalize_identity(row["registration_number"]):
+            signals.append("registration_identifier")
+        if candidate["email"] and candidate["email"] == _normalize_identity(row["contact_email"]):
+            signals.append("contact_email")
+        if candidate["website"] and candidate["website"] == _website_identity(row["website_url"]):
+            signals.append("website_domain")
+        same_city = candidate["city"] and candidate["city"] == _normalize_identity(row["city"])
+        if candidate["phone"] and candidate["phone"] == _normalize_identity(row["contact_phone"]) and same_city:
+            signals.append("phone_and_city")
+        if candidate["address"] and candidate["address"] == _normalize_identity(row["address_line1"]) and same_city:
+            signals.append("address_and_city")
+        if signals:
+            matches.append({"school_id": row["id"], "signals": sorted(set(signals))})
+    return matches
+
+
 def _secret():
     return str(current_app.config["SECRET_KEY"]).encode("utf-8")
 
@@ -289,11 +341,19 @@ def _validate_payload(payload, profile, services):
     ownership_type = _clean(payload.get("ownership_type"),40)
     if institution_type not in {"independent", "group_affiliated"}:
         errors.append("Choose a valid institution relationship.")
-    if classification not in {
+    known_categories = {
         "early_childhood","primary","secondary","combined","vocational","technical",
         "tertiary","special_education","other"
-    }:
-        errors.append("Choose a valid institutional classification.")
+    }
+    configured_categories = []
+    if profile and "institution_categories_json" in profile.keys():
+        try:
+            configured_categories = json.loads(profile["institution_categories_json"] or "[]")
+        except (TypeError, ValueError):
+            configured_categories = []
+    allowed_categories = set(configured_categories) if configured_categories else known_categories
+    if classification not in known_categories or classification not in allowed_categories:
+        errors.append("Choose an institutional classification enabled for this country.")
     if ownership_type not in {
         "government","private","faith_based","community","nonprofit","public_private","other"
     }:
@@ -304,6 +364,54 @@ def _validate_payload(payload, profile, services):
         errors.append("Website URL must start with http:// or https://.")
     return {
         "name": name, "legal_name": _clean(payload.get("legal_name") or name,200),
+        "contact_email": email, "country_code": country, "region": region,
+        "institution_type": institution_type, "classification": classification,
+        "ownership_type": ownership_type,
+        "city": _clean(payload.get("city"),100), "owner_name": _clean(payload.get("owner_name") or administrator_name,160),
+        "administrator_name": administrator_name, "administrator_email": administrator_email,
+        "requested_services": sorted(set(requested)),
+    if payload.get("website_url") and not re.fullmatch(r"https?://[^\\s]+", _clean(payload.get("website_url"),255), re.I):
+        errors.append("Website URL must start with http:// or https://.")
+    divisions = []
+    languages = []
+    if profile:
+        try:
+            divisions = json.loads(profile["administrative_divisions_json"] or "[]")
+            languages = json.loads(profile["supported_languages_json"] or "[]")
+        except (KeyError, TypeError, ValueError):
+            divisions, languages = [], []
+    if divisions and region and region.casefold() not in {str(item).casefold() for item in divisions}:
+        errors.append("Choose an administrative area configured for this country.")
+    list_values = {}
+    for field, maximum in (("educational_levels", 20), ("curriculum_references", 20),
+                           ("instruction_languages", 20), ("institution_services", 30)):
+        value = payload.get(field, [])
+        if value in (None, ""):
+            value = []
+        if not isinstance(value, list) or len(value) > maximum or any(
+            not isinstance(item, str) or not item.strip() or len(item.strip()) > 100 for item in value
+        ):
+            errors.append(field.replace("_", " ").capitalize() + " must be a list of valid text values.")
+            value = []
+        list_values[field] = list(dict.fromkeys(item.strip() for item in value if isinstance(item, str)))
+    if languages and any(item.casefold() not in {str(x).casefold() for x in languages}
+                         for item in list_values["instruction_languages"]):
+        errors.append("One or more languages of instruction are not enabled for this country.")
+    establishment_date = _clean(payload.get("establishment_date"), 10)
+    if establishment_date:
+        try:
+            datetime.strptime(establishment_date, "%Y-%m-%d")
+        except ValueError:
+            errors.append("Establishment date must use YYYY-MM-DD.")
+    display_name = _clean(payload.get("display_name") or name, 160)
+    return {
+        "name": name, "display_name": display_name, "establishment_date": establishment_date or None,
+        "educational_levels": list_values["educational_levels"],
+        "education_system": _clean(payload.get("education_system"), 120),
+        "curriculum_references": list_values["curriculum_references"],
+        "instruction_languages": list_values["instruction_languages"],
+        "institution_services": list_values["institution_services"],
+        "legal_name": _clean(payload.get("legal_name") or name,200),
         "contact_email": email, "country_code": country, "region": region,
         "institution_type": institution_type, "classification": classification,
         "ownership_type": ownership_type,
