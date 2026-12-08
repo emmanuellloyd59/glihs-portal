@@ -167,7 +167,7 @@ def _snapshot(connection, school_id):
             "profile": dict(profile) if profile else {}}
 
 
-def _record_version(connection, school_id, actor_id, reason):
+def _ensure_baseline_version(connection, school_id):
     profile = connection.execute(
         "SELECT version FROM school_institution_profiles WHERE school_id=?",
         (school_id,),
@@ -183,6 +183,14 @@ def _record_version(connection, school_id, actor_id, reason):
             (school_id, profile["version"],
              json.dumps(_snapshot(connection, school_id), sort_keys=True)),
         )
+
+
+def _record_version(connection, school_id, actor_id, reason):
+    _ensure_baseline_version(connection, school_id)
+    profile = connection.execute(
+        "SELECT version FROM school_institution_profiles WHERE school_id=?",
+        (school_id,),
+    ).fetchone()
     next_version = (profile["version"] if profile else 0) + 1
     connection.execute(
         """UPDATE school_institution_profiles SET version=?,updated_at=CURRENT_TIMESTAMP
@@ -314,6 +322,8 @@ def create_institution_profile_blueprint(connection_factory):
         connection = connection_factory()
         try:
             connection.execute("BEGIN IMMEDIATE")
+            if changes or ordinary:
+                _ensure_baseline_version(connection, school_id)
             if changes:
                 assignments = ",".join(key + "=?" for key in changes)
                 connection.execute(
@@ -462,6 +472,7 @@ def create_institution_profile_blueprint(connection_factory):
                 if school is None:
                     abort(404)
                 from school_network import _validate_school
+                _ensure_baseline_version(connection, school_id)
                 merged = dict(school)
                 merged.update(changes)
                 checked, errors = _validate_school(merged, require_registration=False)
