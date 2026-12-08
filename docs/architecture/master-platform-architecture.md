@@ -42,7 +42,7 @@ flowchart TB
     Identity[Identity and school membership]
     Tenant[Tenant context and scoped authorization]
     Core[Shared platform capabilities]
-    Modules[School Network | Websites | ERP | Learning | Finance | Communication | Intelligence | Marketplace]
+    Modules["School Network · Websites · ERP · Learning · Finance · Communication · Intelligence · Marketplace"]
     DB[(Current SQLite persistence)]
     Ext[Approved external services and integrations]
     People --> Web --> Edge --> App
