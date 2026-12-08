@@ -14,8 +14,9 @@ This workflow extends the existing School Network and Flask-Login implementation
 6. Submit only after the required fields and requested services validate. Submission creates a pending, inactive school record and requested-service records.
 7. Platform staff review the school through the existing School Network lifecycle controls.
 8. After the school is active, the platform owner can invite a school administrator. The invitation token is single-use, hashed at rest and expires after 72 hours.
-9. The invited administrator sets a password and receives an account scoped to that school.
-10. The active school administrator completes configuration after an active administrator and institutional contact exist.
+9. A new invited administrator sets a password and receives a school-scoped account. An existing account is linked through the identity-membership invitation workflow; no duplicate user is created.
+10. Platform operators can revoke pending invitations before acceptance.
+11. The active school administrator completes configuration after an active administrator and institutional contact exist.
 
 ## API
 
@@ -32,6 +33,13 @@ This workflow extends the existing School Network and Flask-Login implementation
 | PUT | `/api/v1/onboarding/countries/{country_code}` | Platform owner | Configure country-specific requirements |
 | GET | `/api/v1/onboarding/schools/{school_id}/progress` | Platform owner or scoped school admin | Read onboarding progress |
 | POST | `/api/v1/onboarding/schools/{school_id}/invite-administrator` | Platform owner, active school only | Issue administrator invitation |
+| DELETE | `/api/v1/onboarding/schools/{school_id}/invitations/{invitation_type}/{invitation_id}` | Platform operator | Revoke a new-account or existing-account administrator invitation |
+| GET | `/api/v1/onboarding/duplicate-reviews` | Platform school manager | Review suspected duplicate institution matches |
+| POST | `/api/v1/onboarding/duplicate-reviews/{review_id}` | Platform school manager | Resolve a suspected duplicate without automatic merging |
+| GET/PATCH | `/api/v1/schools/{school_id}/institution-profile` | Scoped institution profile manager | Read/update institution profile extensions |
+| GET | `/api/v1/schools/{school_id}/profile-versions` | Scoped institution profile manager | Read profile version history |
+| POST | `/api/v1/platform/schools/{school_id}/profile-change-requests/{request_id}/review` | Platform school manager | Approve/reject sensitive identity changes |
+| GET | `/api/v1/public/institutions/{slug}` | Public, active and explicitly visible profile | Read allowlisted public profile fields |
 | GET | `/school-network/invitations/accept` | Public, invitation token in URL fragment | Password setup page |
 | POST | `/api/v1/onboarding/invitations/accept` | Invitation token | Create school-scoped administrator account |
 | POST | `/api/v1/onboarding/schools/{school_id}/configuration/complete` | Platform owner or school admin | Complete post-activation setup |
@@ -43,7 +51,12 @@ Country profiles are records, not branches in application code. The country choi
 - country name and ISO alpha-2 code;
 - administrative-region label and whether it is required;
 - whether an institutional registration/license number is required;
-- a constrained `requirements.required_fields` list for supported fields.
+- a constrained `requirements.required_fields` list for supported fields;
+- configured administrative-area choices;
+- enabled institution categories;
+- supported instruction languages;
+- document requirement labels/identifiers;
+- date-format and international phone-format guidance.
 
 Supported configurable required fields are `registration_number`, `region`, `city`, `owner_name`, `contact_phone` and `website_url`. Unsupported field keys are ignored by validation rather than evaluated as arbitrary expressions or executable regular expressions. Country profile updates increment a version.
 
@@ -80,4 +93,4 @@ Set SMTP values in the hosting provider's secret/environment settings; never com
 - Do not merge, deploy, or migrate production data without the required review and explicit approval.
 
 
-Implementation tracking: draft PR #54 is open for review. Automated verification is being run against the feature branch; no merge or deployment is implied by the PR.
+Implementation history: the initial international onboarding foundation was merged in PR #54. Prompt 08 extends that foundation with versioned institution profiles, sensitive-field review, country configuration, duplicate review and administrator invitation linking/revocation. See `docs/architecture/institution-registration-and-profiles-prompt-08.md` for the current audit, implementation record and outstanding gates.

@@ -183,19 +183,20 @@ def _require_platform_permission(connection_factory, permission):
 
 
 def _school_access(school_id, connection_factory, permission="school.manage_profile"):
-    """Authorize by scoped RBAC/ABAC and re-check the tenant lifecycle."""
+    """Authorize platform owners globally and school users within their tenant."""
     if not current_user.is_authenticated:
         abort(401)
-    # Conceal other tenants' identifiers from school-scoped users: the
-    # response is identical whether a foreign school exists or not.
-    if not _is_platform_owner():
-        actor_school_id = getattr(current_user, "school_id", None)
-        if actor_school_id is None or int(actor_school_id) != int(school_id):
-            abort(404)
-    from authorization import require_permission
-    require_permission(permission, connection_factory, school_id=school_id)
+    # A verified platform owner is the top-level tenant administrator; do not
+    # require that account to also hold a school-scoped permission grant.
     if _is_platform_owner():
         return "platform"
+    # Conceal other tenants' identifiers from school-scoped users: the
+    # response is identical whether a foreign school exists or not.
+    actor_school_id = getattr(current_user, "school_id", None)
+    if actor_school_id is None or int(actor_school_id) != int(school_id):
+        abort(404)
+    from authorization import require_permission
+    require_permission(permission, connection_factory, school_id=school_id)
     connection = connection_factory()
     try:
         school = connection.execute(
@@ -608,17 +609,37 @@ def create_school_network_blueprint(connection_factory):
             changes = {key: payload[key] for key in allowed if key in payload}
             if not changes:
                 return jsonify({"error": {"code": "no_changes", "message": "No editable fields were supplied."}}), 400
+            sensitive_fields = {
+                "name", "legal_name", "institution_type", "classification",
+                "ownership_type", "owner_name", "registration_number",
+                "country_code", "contact_email",
+            }
+            if access != "platform" and sensitive_fields.intersection(changes):
+                return jsonify({"error": {
+                    "code": "sensitive_change_requires_review",
+                    "message": "Institution identity, ownership, registration and official contact changes require a platform-reviewed profile change request.",
+                    "endpoint": "/api/v1/schools/" + str(school_id) + "/institution-profile",
+                }}), 409
             merged = {key: row[key] for key in row.keys()}
             merged.update(changes)
             checked, errors = _validate_school(merged, require_registration=False)
             if errors:
                 return jsonify({"error": {"code": "validation_error", "messages": errors}}), 422
-            assignments = ", ".join(key + "=?" for key in changes)
+            profile_schema = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='school_institution_profiles'"
+            ).fetchone()
+            if profile_schema:
+                from institution_profiles import _ensure_baseline_version
+                _ensure_baseline_version(connection, school_id)
+            assignments = ", ".join(key + "=? " for key in changes).rstrip()
             values = [checked[key] for key in changes]
             connection.execute(
                 "UPDATE schools SET " + assignments + ", updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (*values, school_id),
             )
+            if profile_schema:
+                from institution_profiles import _record_version
+                _record_version(connection, school_id, int(current_user.id), "legacy institution profile updated")
             _audit(connection, "school.profile_updated", school_id, details={"fields": sorted(changes)})
             connection.commit()
             updated = connection.execute("SELECT * FROM schools WHERE id=?", (school_id,)).fetchone()

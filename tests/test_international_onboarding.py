@@ -12,6 +12,7 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 import app as portal  # noqa: E402
 from school_network import initialize_school_network_schema  # noqa: E402
 from school_onboarding import initialize_onboarding_schema  # noqa: E402
+from institution_profiles import initialize_institution_profile_schema  # noqa: E402
 
 
 class InternationalOnboardingTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class InternationalOnboardingTests(unittest.TestCase):
         initialize_membership_schema(portal.get_db_connection)
         initialize_authorization_schema(portal.get_db_connection)
         initialize_onboarding_schema(portal.get_db_connection)
+        initialize_institution_profile_schema(portal.get_db_connection)
         self.client = portal.app.test_client()
         connection = portal.get_db_connection()
         try:
@@ -399,6 +401,251 @@ class InternationalOnboardingTests(unittest.TestCase):
             self.assertEqual(count, 1)
         finally:
             connection.close()
+
+    def test_submission_persists_institution_profile_extensions(self):
+        payload = self.payload(
+            display_name="Accra Learning Institute",
+            establishment_date="2008-09-01",
+            educational_levels=["Early years", "Primary", "Secondary"],
+            education_system="Ghana Education Service",
+            curriculum_references=["National curriculum"],
+            instruction_languages=["English", "Akan"],
+            institution_services=["boarding", "day"],
+        )
+        draft = self.create_and_verify_draft(payload)
+        submitted = self.client.post(
+            "/api/v1/onboarding/applications/" + draft["reference"] + "/submit",
+            json={"resume_token": draft["resume_token"]},
+        )
+        self.assertEqual(submitted.status_code, 202, submitted.get_data(as_text=True))
+        school_id = submitted.get_json()["data"]["school_id"]
+        connection = portal.get_db_connection()
+        try:
+            profile = connection.execute(
+                "SELECT * FROM school_institution_profiles WHERE school_id=?", (school_id,)
+            ).fetchone()
+            self.assertEqual(profile["display_name"], "Accra Learning Institute")
+            self.assertEqual(profile["establishment_date"], "2008-09-01")
+            self.assertEqual(json.loads(profile["educational_levels_json"]), ["Early years", "Primary", "Secondary"])
+            self.assertEqual(json.loads(profile["instruction_languages_json"]), ["English", "Akan"])
+            self.assertEqual(profile["verification_status"], "pending")
+        finally:
+            connection.close()
+
+    def test_existing_account_is_invited_by_membership_link_without_duplicate_user(self):
+        self.login_owner()
+        connection = portal.get_db_connection()
+        try:
+            school_id = connection.execute(
+                """INSERT INTO schools(name,slug,status,lifecycle_status,country_code)
+                   VALUES ('Existing Account School','existing-account-school','active','active','LR')"""
+            ).lastrowid
+            home_school_id = connection.execute(
+                """INSERT INTO schools(name,slug,status,lifecycle_status,country_code)
+                   VALUES ('Existing User Home School','existing-user-home-school','active','active','GH')"""
+            ).lastrowid
+            existing_user_id = connection.execute(
+                """INSERT INTO users(username,full_name,email,password_hash,role,status,is_super_admin,school_id)
+                   VALUES ('existing-admin','Existing Admin','existing-admin@example.test',?,'school_admin','active',0,?)""",
+                (generate_password_hash("existing-admin-password-2026"), home_school_id),
+            ).lastrowid
+            connection.execute(
+                """INSERT INTO school_memberships(user_id,school_id,role,status,is_primary,accepted_at)
+                   VALUES (?,?,'school_admin','active',1,CURRENT_TIMESTAMP)""",
+                (existing_user_id, home_school_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        invite = self.client.post(
+            f"/api/v1/onboarding/schools/{school_id}/invite-administrator",
+            json={"email":"existing-admin@example.test","full_name":"Existing Admin"},
+        )
+        self.assertEqual(invite.status_code, 202, invite.get_data(as_text=True))
+        self.assertEqual(invite.get_json()["data"]["invitation_type"], "existing_account_link")
+        connection = portal.get_db_connection()
+        try:
+            row = connection.execute(
+                "SELECT id,token_hash FROM membership_invitations WHERE school_id=? AND email=?",
+                (school_id,"existing-admin@example.test"),
+            ).fetchone()
+            body = connection.execute(
+                "SELECT body FROM onboarding_notification_outbox WHERE recipient=? ORDER BY id DESC LIMIT 1",
+                ("existing-admin@example.test",),
+            ).fetchone()["body"]
+            token = body.split("token=",1)[1].splitlines()[0]
+            count_before = connection.execute(
+                "SELECT COUNT(*) FROM users WHERE lower(email)=lower(?)",
+                ("existing-admin@example.test",),
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(count_before, 1)
+        with self.client.session_transaction() as session:
+            session.clear()
+        self.client.post("/login", data={
+            "username":"existing-admin",
+            "password":"existing-admin-password-2026",
+        })
+        accepted = self.client.post("/identity/invitations/accept", json={"token":token})
+        self.assertEqual(accepted.status_code, 200, accepted.get_data(as_text=True))
+        connection = portal.get_db_connection()
+        try:
+            membership = connection.execute(
+                "SELECT status,role FROM school_memberships WHERE user_id=? AND school_id=?",
+                (existing_user_id,school_id),
+            ).fetchone()
+            self.assertEqual((membership["status"],membership["role"]),("active","school_admin"))
+            count_after = connection.execute(
+                "SELECT COUNT(*) FROM users WHERE lower(email)=lower(?)",
+                ("existing-admin@example.test",),
+            ).fetchone()[0]
+            self.assertEqual(count_after, 1)
+        finally:
+            connection.close()
+
+    def test_administrator_invitation_can_be_revoked(self):
+        self.login_owner()
+        connection = portal.get_db_connection()
+        try:
+            school_id = connection.execute(
+                """INSERT INTO schools(name,slug,status,lifecycle_status,country_code)
+                   VALUES ('Revocation School','revocation-school','active','active','LR')"""
+            ).lastrowid
+            connection.commit()
+        finally:
+            connection.close()
+        invite = self.client.post(
+            f"/api/v1/onboarding/schools/{school_id}/invite-administrator",
+            json={"email":"revoke-admin@example.test","full_name":"Revoke Admin"},
+        )
+        self.assertEqual(invite.status_code, 202)
+        connection = portal.get_db_connection()
+        try:
+            invitation = connection.execute(
+                "SELECT id FROM school_admin_invitations WHERE school_id=? AND email=?",
+                (school_id,"revoke-admin@example.test"),
+            ).fetchone()
+            body = connection.execute(
+                "SELECT body FROM onboarding_notification_outbox WHERE recipient=? ORDER BY id DESC LIMIT 1",
+                ("revoke-admin@example.test",),
+            ).fetchone()["body"]
+            token = body.split("#token=",1)[1].splitlines()[0]
+        finally:
+            connection.close()
+        revoked = self.client.delete(
+            f"/api/v1/onboarding/schools/{school_id}/invitations/new_account/{invitation['id']}"
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.get_data(as_text=True))
+        accepted = self.client.post(
+            "/api/v1/onboarding/invitations/accept",
+            json={"token":token,"password":"strong-revoked-admin-password-2026"},
+        )
+        self.assertEqual(accepted.status_code, 404)
+
+    def test_existing_account_invitation_can_be_revoked(self):
+        self.login_owner()
+        connection = portal.get_db_connection()
+        try:
+            school_id = connection.execute(
+                """INSERT INTO schools(name,slug,status,lifecycle_status,country_code)
+                   VALUES ('Existing Revocation School','existing-revocation-school','active','active','LR')"""
+            ).lastrowid
+            connection.execute(
+                """INSERT INTO users(username,full_name,email,password_hash,role,status,is_super_admin,school_id)
+                   VALUES ('revoke-existing','Existing Revoke','revoke-existing@example.test',?,'school_admin','active',0,NULL)""",
+                (generate_password_hash("revoke-existing-password-2026"),),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        invite = self.client.post(
+            f"/api/v1/onboarding/schools/{school_id}/invite-administrator",
+            json={"email":"revoke-existing@example.test","full_name":"Existing Revoke"},
+        )
+        self.assertEqual(invite.status_code, 202)
+        connection = portal.get_db_connection()
+        try:
+            invitation = connection.execute(
+                "SELECT id FROM membership_invitations WHERE school_id=? AND email=?",
+                (school_id,"revoke-existing@example.test"),
+            ).fetchone()
+        finally:
+            connection.close()
+        revoked = self.client.delete(
+            f"/api/v1/onboarding/schools/{school_id}/invitations/existing_account_link/{invitation['id']}"
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.get_data(as_text=True))
+
+    def test_country_configuration_supports_categories_divisions_languages_and_documents(self):
+        self.login_owner()
+        configured = self.client.put("/api/v1/onboarding/countries/LR", json={
+            "country_name":"Liberia",
+            "region_label":"County",
+            "region_required":True,
+            "institution_categories":["primary","secondary"],
+            "administrative_divisions":["Montserrado","Nimba"],
+            "supported_languages":["English","Kpelle"],
+            "document_requirements":["registration_certificate","ownership_proof"],
+            "date_format":"DD/MM/YYYY",
+            "phone_format_hint":"+231 international format",
+        })
+        self.assertEqual(configured.status_code, 200, configured.get_data(as_text=True))
+        country = next(row for row in self.client.get("/api/v1/onboarding/countries").get_json()["data"]["countries"]
+                       if row["country_code"] == "LR")
+        self.assertEqual(json.loads(country["institution_categories_json"]), ["primary","secondary"])
+        self.assertEqual(json.loads(country["administrative_divisions_json"]), ["Montserrado","Nimba"])
+        self.assertEqual(json.loads(country["document_requirements_json"]), ["registration_certificate","ownership_proof"])
+        self.assertEqual(country["date_format"], "DD/MM/YYYY")
+
+    def test_malformed_website_url_is_rejected_without_crashing_duplicate_screening(self):
+        draft = self.create_and_verify_draft(self.payload(website_url="http://[invalid"))
+        submitted = self.client.post(
+            "/api/v1/onboarding/applications/" + draft["reference"] + "/submit",
+            json={"resume_token":draft["resume_token"]},
+        )
+        self.assertEqual(submitted.status_code, 422)
+        self.assertTrue(any("valid http://" in item for item in submitted.get_json()["error"]["messages"]))
+
+    def test_duplicate_detection_flags_website_and_records_private_review(self):
+        first_payload = self.payload(website_url="https://same-school.example.test")
+        first = self.create_and_verify_draft(first_payload)
+        submitted = self.client.post(
+            "/api/v1/onboarding/applications/" + first["reference"] + "/submit",
+            json={"resume_token":first["resume_token"]},
+        )
+        self.assertEqual(submitted.status_code, 202)
+        second_payload = self.payload(
+            name="Different Institution Name",
+            legal_name="Different Institution Name Ltd",
+            registration_number="GH-DIFFERENT-002",
+            website_url="https://www.same-school.example.test/",
+            contact_email="other-office@example.test",
+            administrator_email="other-admin@example.test",
+        )
+        second = self.create_and_verify_draft(second_payload)
+        duplicate = self.client.post(
+            "/api/v1/onboarding/applications/" + second["reference"] + "/submit",
+            json={"resume_token":second["resume_token"]},
+        )
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(duplicate.get_json()["error"]["code"], "possible_duplicate")
+        self.login_owner()
+        queue = self.client.get("/api/v1/onboarding/duplicate-reviews")
+        self.assertEqual(queue.status_code, 200)
+        review = next(item for item in queue.get_json()["data"]
+                      if item["reference"] == second["reference"])
+        self.assertIn("website_domain", review["match_signals"])
+        resolved = self.client.post(
+            f"/api/v1/onboarding/duplicate-reviews/{review['id']}",
+            json={"decision":"not_duplicate","note":"Reviewed as a separate institution."},
+        )
+        self.assertEqual(resolved.status_code, 200, resolved.get_data(as_text=True))
+        resubmitted = self.client.post(
+            "/api/v1/onboarding/applications/" + second["reference"] + "/submit",
+            json={"resume_token":second["resume_token"]},
+        )
+        self.assertEqual(resubmitted.status_code, 202, resubmitted.get_data(as_text=True))
 
 
 if __name__ == "__main__":

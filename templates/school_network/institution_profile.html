@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Institution Profile | Digital Education Ecosystem{% endblock %}
+{% block content %}
+<section class="surface-card p-4 p-md-5 mx-auto" style="max-width:1050px">
+  <p class="eyebrow text-primary mb-2">School Network · Institution administration</p>
+  <h1 class="h2 fw-bold mb-2">Institution profile</h1>
+  <p class="text-secondary">Manage education details, institutional contacts and approved public information. Changes to legal identity, ownership, registration and official email are submitted for platform review.</p>
+  <div id="profile-alert" class="alert alert-info" role="status">Loading institutional profile…</div>
+  <form id="institution-profile-form" class="row g-3" novalidate>
+    <input type="hidden" id="csrf-token" value="{{ csrf_token() }}">
+    <div class="col-12"><h2 class="h5">Institution identity</h2></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="name">Official name</label><input class="form-control" id="name" maxlength="160"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="display_name">Public display name</label><input class="form-control" id="display_name" maxlength="160"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="legal_name">Legal name</label><input class="form-control" id="legal_name" maxlength="200"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="classification">Institution category</label>
+      <select class="form-select" id="classification">
+        <option value="early_childhood">Early childhood</option><option value="primary">Primary</option><option value="secondary">Secondary</option><option value="combined">Combined</option><option value="vocational">Vocational</option><option value="technical">Technical</option><option value="tertiary">Tertiary</option><option value="special_education">Special education</option><option value="other">Other</option>
+      </select>
+    </div>
+    <div class="col-12 col-md-6"><label class="form-label" for="ownership_type">Ownership category</label>
+      <select class="form-select" id="ownership_type">
+        <option value="government">Government</option><option value="private">Private</option><option value="faith_based">Faith-based</option><option value="community">Community</option><option value="nonprofit">Nonprofit</option><option value="public_private">Public-private</option><option value="other">Other</option>
+      </select>
+    </div>
+    <div class="col-12 col-md-6"><label class="form-label" for="owner_name">Owner / responsible authority</label><input class="form-control" id="owner_name" maxlength="160"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="registration_number">Registration / accreditation identifier</label><input class="form-control" id="registration_number" maxlength="100"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="country_code">Country code</label><input class="form-control" id="country_code" maxlength="2"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="establishment_date">Date established</label><input class="form-control" id="establishment_date" type="date"></div>
+    <div class="col-12"><p class="form-text">Sensitive identity and ownership edits are saved as pending requests until an authorized platform reviewer approves them.</p></div>
+
+    <div class="col-12"><h2 class="h5">Location and contact</h2></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="region">Region / administrative area</label><input class="form-control" id="region" maxlength="100"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="city">City / locality</label><input class="form-control" id="city" maxlength="100"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="address_line1">Physical address</label><input class="form-control" id="address_line1" maxlength="180"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="postal_code">Postal code</label><input class="form-control" id="postal_code" maxlength="24"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="contact_email">Official contact email</label><input class="form-control" id="contact_email" type="email" maxlength="254"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="contact_phone">Official contact phone</label><input class="form-control" id="contact_phone" maxlength="40"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="website_url">Website</label><input class="form-control" id="website_url" type="url" maxlength="255"></div>
+    <div class="col-12"><label class="form-label" for="description">Institution description</label><textarea class="form-control" id="description" rows="3" maxlength="2000"></textarea></div>
+
+    <div class="col-12"><h2 class="h5">Education profile</h2><p class="text-secondary small">Separate multiple values with commas.</p></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="educational_levels">Educational levels served</label><input class="form-control" id="educational_levels"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="education_system">Education system</label><input class="form-control" id="education_system" maxlength="120"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="curriculum_references">Curriculum references</label><input class="form-control" id="curriculum_references"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="instruction_languages">Languages of instruction</label><input class="form-control" id="instruction_languages"></div>
+    <div class="col-12"><label class="form-label" for="institution_services">Institution services</label><input class="form-control" id="institution_services"></div>
+
+    <div class="col-12"><h2 class="h5">Public identity and privacy</h2></div>
+    <div class="col-12"><label class="form-check-label"><input class="form-check-input me-2" id="public_visibility" type="checkbox">Allow this institution to have a public profile</label></div>
+    <div class="col-12"><p class="small text-secondary mb-1">Only selected fields are returned by the public profile endpoint.</p></div>
+    {% for field, label in [
+      ('display_name','Display name'),('description','Description'),('institution_type','Institution relationship'),
+      ('classification','Institution category'),('country_code','Country'),('region','Region'),
+      ('city','City'),('website_url','Website'),('contact_email','Contact email'),
+      ('contact_phone','Contact phone'),('educational_levels','Educational levels'),
+      ('instruction_languages','Languages of instruction'),('education_system','Education system'),
+      ('curriculum_references','Curriculum references'),('institution_services','Institution services')
+    ] %}
+    <div class="col-12 col-md-6"><label class="form-check-label"><input class="form-check-input me-2 public-field" type="checkbox" value="{{ field }}"> {{ label }}</label></div>
+    {% endfor %}
+    <div class="col-12"><p class="form-text">Logo upload and supporting-document upload are not enabled until private file storage and malware scanning are configured.</p></div>
+    <div class="col-12 d-flex flex-wrap gap-2"><button class="btn btn-primary" type="submit">Save institution profile</button><button class="btn btn-outline-secondary" type="button" id="reload-profile">Reload</button></div>
+  </form>
+  <hr class="my-4">
+  <h2 class="h5">Profile version history</h2>
+  <ul id="profile-versions" class="list-group list-group-flush"><li class="list-group-item text-secondary">Loading…</li></ul>
+</section>
+<script>
+(() => {
+  const schoolId = {{ school_id|tojson }};
+  const $ = id => document.getElementById(id);
+  const alertBox = $("profile-alert");
+  const csrf = $("csrf-token").value;
+  const textFields = ["name","display_name","legal_name","classification","ownership_type","owner_name","registration_number","country_code","establishment_date","region","city","address_line1","postal_code","contact_email","contact_phone","website_url","description","education_system"];
+  const listFields = ["educational_levels","curriculum_references","instruction_languages","institution_services"];
+  const sensitiveFields = new Set(["name","legal_name","classification","ownership_type","owner_name","registration_number","country_code","contact_email"]);
+  let initial = {};
+  const api = async (path, method="GET", body=null) => {
+    const response = await fetch(path,{method,headers:{"Content-Type":"application/json","X-CSRFToken":csrf},body:body ? JSON.stringify(body) : undefined});
+    const data = await response.json();
+    if (!response.ok) {
+      const error = data.error || {};
+      throw new Error(error.message || (error.messages || []).join(" ") || "Request failed.");
+    }
+    return data.data;
+  };
+  const show = (message,type="info") => { alertBox.className = "alert alert-" + type; alertBox.textContent = message; };
+  const splitList = value => value.split(",").map(x => x.trim()).filter(Boolean);
+  const load = async () => {
+    try {
+      const result = await api("/api/v1/schools/" + schoolId + "/institution-profile");
+      const school = result.institution, profile = result.profile;
+      textFields.forEach(key => {
+        const value = key === "display_name" ? profile.display_name :
+          key === "establishment_date" ? profile.establishment_date :
+          key === "education_system" ? profile.education_system : school[key];
+        if ($(key)) $(key).value = value || "";
+        initial[key] = value || "";
+      });
+      listFields.forEach(key => {
+        const value = profile[key] || [];
+        $(key).value = value.join(", ");
+        initial[key] = value.join(", ");
+      });
+      $("public_visibility").checked = !!profile.public_visibility;
+      document.querySelectorAll(".public-field").forEach(box => box.checked = (profile.public_fields || []).includes(box.value));
+      initial.public_visibility = !!profile.public_visibility;
+      initial.public_fields = profile.public_fields || [];
+      const versions = await api("/api/v1/schools/" + schoolId + "/profile-versions");
+      const list = $("profile-versions");
+      list.replaceChildren();
+      versions.forEach(item => {
+        const li = document.createElement("li"); li.className = "list-group-item";
+        li.textContent = "Version " + item.version + " · " + item.change_reason + " · " + item.created_at;
+        list.append(li);
+      });
+      if (!versions.length) {
+        const li = document.createElement("li"); li.className = "list-group-item text-secondary"; li.textContent = "No profile versions recorded.";
+        list.append(li);
+      }
+      show("Institution profile loaded.","success");
+    } catch(error) { show(error.message,"danger"); }
+  };
+  $("institution-profile-form").addEventListener("submit",async event => {
+    event.preventDefault();
+    const payload = {};
+    textFields.forEach(key => {
+      const value = $(key).value.trim();
+      if (value !== initial[key]) payload[key] = value;
+    });
+    listFields.forEach(key => {
+      const value = splitList($(key).value);
+      if (value.join(", ") !== initial[key]) payload[key] = value;
+    });
+    const visibility = $("public_visibility").checked;
+    const publicFields = Array.from(document.querySelectorAll(".public-field:checked")).map(box => box.value);
+    if (visibility !== initial.public_visibility) payload.public_visibility = visibility;
+    if (JSON.stringify(publicFields) !== JSON.stringify(initial.public_fields)) payload.public_fields = publicFields;
+    if (!Object.keys(payload).length) { show("No changes to save."); return; }
+    try {
+      const result = await api("/api/v1/schools/" + schoolId + "/institution-profile","PATCH",payload);
+      const message = result.pending_change_request_id
+        ? "Profile saved. Sensitive changes are pending platform review (request " + result.pending_change_request_id + ")."
+        : "Institution profile saved as version " + result.version + ".";
+      const messageType = result.pending_change_request_id ? "warning" : "success";
+      await load();
+      show(message,messageType);
+    } catch(error) { show(error.message,"danger"); }
+  });
+  $("reload-profile").addEventListener("click",load);
+  load();
+})();
+</script>
+{% endblock %}

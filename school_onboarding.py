@@ -12,6 +12,8 @@ import secrets
 import smtplib
 import sqlite3
 import uuid
+import unicodedata
+from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -43,6 +45,65 @@ def _stamp(value=None):
 
 def _token_hash(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _normalize_identity(value):
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return "".join(character for character in normalized if character.isalnum())
+
+
+def _website_identity(value):
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlparse(value if "://" in value else "https://" + value)
+        host = (parsed.hostname or "").casefold()
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def _find_duplicate_candidates(connection, country_code, payload):
+    """Return candidate IDs and signal names; never merge or expose candidates publicly."""
+    rows = connection.execute(
+        """SELECT id,name,registration_number,contact_email,contact_phone,
+                  website_url,address_line1,city,country_code
+           FROM schools WHERE country_code=? OR country_code IS NULL""",
+        (country_code,),
+    ).fetchall()
+    candidate = {
+        "name": _normalize_identity(payload.get("name")),
+        "registration": _normalize_identity(payload.get("registration_number")),
+        "email": _normalize_identity(payload.get("contact_email")),
+        "phone": _normalize_identity(payload.get("contact_phone")),
+        "website": _website_identity(payload.get("website_url")),
+        "address": _normalize_identity(payload.get("address_line1")),
+        "city": _normalize_identity(payload.get("city")),
+    }
+    matches = []
+    for row in rows:
+        signals = []
+        name_match = candidate["name"] and candidate["name"] == _normalize_identity(row["name"])
+        if name_match:
+            signals.append("institution_name")
+        # A legacy record without a country cannot safely be compared on country-scoped
+        # contact/address signals; only an exact normalized name is used as a candidate.
+        if row["country_code"] is not None:
+            if candidate["registration"] and candidate["registration"] == _normalize_identity(row["registration_number"]):
+                signals.append("registration_identifier")
+            if candidate["email"] and candidate["email"] == _normalize_identity(row["contact_email"]):
+                signals.append("contact_email")
+            if candidate["website"] and candidate["website"] == _website_identity(row["website_url"]):
+                signals.append("website_domain")
+            same_city = candidate["city"] and candidate["city"] == _normalize_identity(row["city"])
+            if candidate["phone"] and candidate["phone"] == _normalize_identity(row["contact_phone"]) and same_city:
+                signals.append("phone_and_city")
+            if candidate["address"] and candidate["address"] == _normalize_identity(row["address_line1"]) and same_city:
+                signals.append("address_and_city")
+        if signals:
+            matches.append({"school_id": row["id"], "signals": sorted(set(signals))})
+    return matches
 
 
 def _secret():
@@ -111,6 +172,21 @@ def initialize_onboarding_schema(connection_factory):
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_onboarding_events_school ON onboarding_events(school_id, created_at);
+        CREATE TABLE IF NOT EXISTS onboarding_duplicate_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            application_id INTEGER NOT NULL REFERENCES onboarding_applications(id),
+            school_id INTEGER NOT NULL REFERENCES schools(id),
+            match_signals_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','confirmed_duplicate','not_duplicate')),
+            reviewed_by INTEGER,
+            review_note TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            reviewed_at TEXT,
+            UNIQUE(application_id,school_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_onboarding_duplicate_reviews
+            ON onboarding_duplicate_reviews(status,created_at);
         CREATE TABLE IF NOT EXISTS school_service_requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             school_id INTEGER NOT NULL REFERENCES schools(id),
@@ -129,6 +205,7 @@ def initialize_onboarding_schema(connection_factory):
             accepted_at TEXT,
             accepted_user_id INTEGER,
             invited_by INTEGER,
+            revoked_at TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_school_admin_invites ON school_admin_invitations(school_id, email, expires_at);
@@ -144,6 +221,21 @@ def initialize_onboarding_schema(connection_factory):
             sent_at TEXT
         );
         """)
+        country_columns = {row[1] for row in connection.execute("PRAGMA table_info(country_requirement_profiles)")}
+        country_additions = {
+            "administrative_divisions_json": "TEXT NOT NULL DEFAULT '[]'",
+            "institution_categories_json": "TEXT NOT NULL DEFAULT '[]'",
+            "supported_languages_json": "TEXT NOT NULL DEFAULT '[]'",
+            "document_requirements_json": "TEXT NOT NULL DEFAULT '[]'",
+            "date_format": "TEXT NOT NULL DEFAULT 'YYYY-MM-DD'",
+            "phone_format_hint": "TEXT NOT NULL DEFAULT ''",
+        }
+        for column, declaration in country_additions.items():
+            if column not in country_columns:
+                connection.execute("ALTER TABLE country_requirement_profiles ADD COLUMN " + column + " " + declaration)
+        invite_columns = {row[1] for row in connection.execute("PRAGMA table_info(school_admin_invitations)")}
+        if "revoked_at" not in invite_columns:
+            connection.execute("ALTER TABLE school_admin_invitations ADD COLUMN revoked_at TEXT")
         app_columns = {row[1] for row in connection.execute("PRAGMA table_info(onboarding_applications)")}
         if "verification_token_hash" not in app_columns:
             connection.execute("ALTER TABLE onboarding_applications ADD COLUMN verification_token_hash TEXT")
@@ -215,68 +307,155 @@ def _validate_payload(payload, profile, services):
     email = _clean(payload.get("contact_email") or payload.get("administrator_email"), 254).lower()
     country = _clean(payload.get("country_code"), 2).upper()
     region = _clean(payload.get("region") or payload.get("county"), 100)
+    administrator_name = _clean(payload.get("administrator_name"), 160)
+    administrator_email = _clean(payload.get("administrator_email"), 254).lower()
+    institution_type = _clean(payload.get("institution_type") or "independent", 32)
+    classification = _clean(payload.get("classification"), 40)
+    ownership_type = _clean(payload.get("ownership_type"), 40)
+
     if len(name) < 2:
         errors.append("Institution name must contain at least two characters.")
     if not EMAIL_RE.fullmatch(email):
         errors.append("A valid institutional or application email is required.")
-    administrator_name = _clean(payload.get("administrator_name"),160)
-    administrator_email = _clean(payload.get("administrator_email"),254).lower()
     if len(administrator_name) < 2:
         errors.append("A proposed school administrator name is required.")
     if not EMAIL_RE.fullmatch(administrator_email):
         errors.append("A valid proposed school administrator email is required.")
     if not re.fullmatch(r"[A-Z]{2}", country):
         errors.append("Select a valid two-letter country code.")
-    if not _clean(payload.get("city"),100):
+    if not _clean(payload.get("city"), 100):
         errors.append("City or locality is required.")
+
     if profile and profile["region_required"] and not region:
         errors.append(profile["region_label"] + " is required for this country.")
     if profile and profile["registration_number_required"] and not _clean(payload.get("registration_number"), 100):
         errors.append("Institutional registration or license number is required for this country.")
+
     configured = json.loads(profile["requirements_json"] or "{}") if profile else {}
     required_fields = configured.get("required_fields", []) if isinstance(configured, dict) else []
     field_labels = {
         "registration_number": "Institutional registration number",
         "region": profile["region_label"] if profile else "Administrative region",
-        "city": "City", "owner_name": "Responsible owner or authority",
-        "contact_phone": "Institutional phone", "website_url": "Official website",
+        "city": "City",
+        "owner_name": "Responsible owner or authority",
+        "contact_phone": "Institutional phone",
+        "website_url": "Official website",
     }
     for field in required_fields if isinstance(required_fields, list) else []:
         if field in field_labels and not _clean(payload.get(field), 255):
             errors.append(field_labels[field] + " is required for this country.")
+
     requested = payload.get("requested_services", [])
     if not isinstance(requested, list) or not requested:
         errors.append("Select at least one requested service.")
         requested = []
-    allowed = {row["service_key"] for row in services}
-    if any(not isinstance(item, str) or item not in allowed for item in requested):
+    allowed_services = {row["service_key"] for row in services}
+    if any(not isinstance(item, str) or item not in allowed_services for item in requested):
         errors.append("One or more requested services are unavailable.")
-    institution_type = _clean(payload.get("institution_type") or "independent",32)
-    classification = _clean(payload.get("classification"),40)
-    ownership_type = _clean(payload.get("ownership_type"),40)
+
     if institution_type not in {"independent", "group_affiliated"}:
         errors.append("Choose a valid institution relationship.")
-    if classification not in {
-        "early_childhood","primary","secondary","combined","vocational","technical",
-        "tertiary","special_education","other"
-    }:
-        errors.append("Choose a valid institutional classification.")
+    known_categories = {
+        "early_childhood", "primary", "secondary", "combined", "vocational",
+        "technical", "tertiary", "special_education", "other",
+    }
+    configured_categories = []
+    if profile:
+        try:
+            configured_categories = json.loads(profile.get("institution_categories_json") or "[]")
+        except (TypeError, ValueError):
+            configured_categories = []
+    allowed_categories = set(configured_categories) if configured_categories else known_categories
+    if classification not in known_categories or classification not in allowed_categories:
+        errors.append("Choose an institutional classification enabled for this country.")
     if ownership_type not in {
-        "government","private","faith_based","community","nonprofit","public_private","other"
+        "government", "private", "faith_based", "community", "nonprofit",
+        "public_private", "other",
     }:
         errors.append("Choose a valid ownership type.")
-    if payload.get("contact_email") and not EMAIL_RE.fullmatch(_clean(payload.get("contact_email"),254).lower()):
+
+    contact_email = _clean(payload.get("contact_email"), 254).lower()
+    if contact_email and not EMAIL_RE.fullmatch(contact_email):
         errors.append("Institutional contact email is invalid.")
-    if payload.get("website_url") and not re.fullmatch(r"https?://[^\s]+", _clean(payload.get("website_url"),255), re.I):
-        errors.append("Website URL must start with http:// or https://.")
+    website_url = _clean(payload.get("website_url"), 255)
+    if website_url:
+        try:
+            parsed_website = urlparse(website_url)
+            valid_website = (
+                parsed_website.scheme in {"http", "https"}
+                and bool(parsed_website.hostname)
+                and not any(character.isspace() for character in website_url)
+            )
+        except ValueError:
+            valid_website = False
+        if not valid_website:
+            errors.append("Website URL must be a valid http:// or https:// address.")
+
+    divisions, languages = [], []
+    if profile:
+        try:
+            divisions = json.loads(profile.get("administrative_divisions_json") or "[]")
+            languages = json.loads(profile.get("supported_languages_json") or "[]")
+        except (TypeError, ValueError):
+            divisions, languages = [], []
+    if divisions and region and region.casefold() not in {str(item).casefold() for item in divisions}:
+        errors.append("Choose an administrative area configured for this country.")
+
+    list_values = {}
+    for field, maximum in (
+        ("educational_levels", 20),
+        ("curriculum_references", 20),
+        ("instruction_languages", 20),
+        ("institution_services", 30),
+    ):
+        value = payload.get(field, [])
+        if value in (None, ""):
+            value = []
+        if not isinstance(value, list) or len(value) > maximum or any(
+            not isinstance(item, str) or not item.strip() or len(item.strip()) > 100
+            for item in value
+        ):
+            errors.append(field.replace("_", " ").capitalize() + " must be a list of valid text values.")
+            value = []
+        list_values[field] = list(dict.fromkeys(
+            item.strip() for item in value if isinstance(item, str)
+        ))
+    allowed_languages = {str(item).casefold() for item in languages}
+    if allowed_languages and any(
+        item.casefold() not in allowed_languages
+        for item in list_values["instruction_languages"]
+    ):
+        errors.append("One or more languages of instruction are not enabled for this country.")
+
+    establishment_date = _clean(payload.get("establishment_date"), 10)
+    if establishment_date:
+        try:
+            datetime.strptime(establishment_date, "%Y-%m-%d")
+        except ValueError:
+            errors.append("Establishment date must use YYYY-MM-DD.")
+    display_name = _clean(payload.get("display_name") or name, 160)
+
     return {
-        "name": name, "legal_name": _clean(payload.get("legal_name") or name,200),
-        "contact_email": email, "country_code": country, "region": region,
-        "institution_type": institution_type, "classification": classification,
+        "name": name,
+        "display_name": display_name,
+        "establishment_date": establishment_date or None,
+        "educational_levels": list_values["educational_levels"],
+        "education_system": _clean(payload.get("education_system"), 120),
+        "curriculum_references": list_values["curriculum_references"],
+        "instruction_languages": list_values["instruction_languages"],
+        "institution_services": list_values["institution_services"],
+        "legal_name": _clean(payload.get("legal_name") or name, 200),
+        "contact_email": email,
+        "country_code": country,
+        "region": region,
+        "institution_type": institution_type,
+        "classification": classification,
         "ownership_type": ownership_type,
-        "city": _clean(payload.get("city"),100), "owner_name": _clean(payload.get("owner_name") or administrator_name,160),
-        "administrator_name": administrator_name, "administrator_email": administrator_email,
-        "requested_services": sorted(set(requested)),
+        "city": _clean(payload.get("city"), 100),
+        "owner_name": _clean(payload.get("owner_name") or administrator_name, 160),
+        "administrator_name": administrator_name,
+        "administrator_email": administrator_email,
+        "requested_services": sorted(set(item for item in requested if isinstance(item, str))),
     }, errors
 
 
@@ -391,13 +570,81 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
         finally:
             connection.close()
 
+    @bp.get("/api/v1/onboarding/duplicate-reviews")
+    @login_required
+    def list_duplicate_reviews():
+        from authorization import require_permission
+        require_permission("platform.manage_schools", connection_factory)
+        status = _clean(request.args.get("status") or "pending", 32)
+        if status not in {"pending", "confirmed_duplicate", "not_duplicate"}:
+            return _json_error("invalid_status", "Choose a valid duplicate-review status.", 422)
+        connection = connection_factory()
+        try:
+            rows = connection.execute(
+                """SELECT d.id,d.application_id,d.school_id,d.match_signals_json,d.status,
+                          d.created_at,d.reviewed_at,a.reference,a.country_code,s.name AS candidate_name
+                   FROM onboarding_duplicate_reviews d
+                   JOIN onboarding_applications a ON a.id=d.application_id
+                   JOIN schools s ON s.id=d.school_id
+                   WHERE d.status=? ORDER BY d.created_at LIMIT 100""",
+                (status,),
+            ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                item["match_signals"] = json.loads(item.pop("match_signals_json"))
+                result.append(item)
+            return jsonify({"data": result})
+        finally:
+            connection.close()
+
+    @bp.post("/api/v1/onboarding/duplicate-reviews/<int:review_id>")
+    @login_required
+    def resolve_duplicate_review(review_id):
+        from authorization import require_permission
+        require_permission("platform.manage_schools", connection_factory)
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or payload.get("decision") not in {"confirmed_duplicate", "not_duplicate"}:
+            return _json_error("invalid_decision", "Choose confirmed_duplicate or not_duplicate.", 422)
+        note = _clean(payload.get("note"), 500)
+        connection = connection_factory()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            review = connection.execute(
+                "SELECT * FROM onboarding_duplicate_reviews WHERE id=? AND status='pending'",
+                (review_id,),
+            ).fetchone()
+            if review is None:
+                abort(404)
+            connection.execute(
+                """UPDATE onboarding_duplicate_reviews SET status=?,reviewed_by=?,
+                   review_note=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?""",
+                (payload["decision"], int(current_user.id), note, review_id),
+            )
+            _record_event(connection, review["application_id"], review["school_id"],
+                          int(current_user.id), "application.duplicate_review_resolved",
+                          {"review_id": review_id, "decision": payload["decision"]})
+            connection.execute(
+                """INSERT INTO school_network_audit(actor_user_id,action,target_school_id,details)
+                   VALUES (?, 'school.registration_duplicate_reviewed', ?, ?)""",
+                (int(current_user.id), review["school_id"],
+                 json.dumps({"review_id": review_id, "decision": payload["decision"]})),
+            )
+            connection.commit()
+            return jsonify({"data": {"review_id": review_id, "status": payload["decision"]}})
+        finally:
+            connection.close()
+
     @bp.get("/api/v1/onboarding/countries")
     def countries():
         connection = connection_factory()
         try:
             rows = connection.execute(
                 """SELECT country_code,country_name,region_label,region_required,
-                          registration_number_required,requirements_json,version
+                          registration_number_required,requirements_json,
+                          administrative_divisions_json,institution_categories_json,
+                          supported_languages_json,document_requirements_json,date_format,
+                          phone_format_hint,version
                    FROM country_requirement_profiles WHERE active=1 AND country_code<>'*' ORDER BY country_name"""
             ).fetchall()
             services = connection.execute(
@@ -576,16 +823,33 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
                 group_id = None
             if errors:
                 return jsonify({"error":{"code":"validation_error","messages":errors}}),422
-            duplicate = connection.execute(
-                """SELECT id FROM schools WHERE (country_code=? OR country_code IS NULL) AND
-                   (lower(name)=lower(?) OR (?<>'' AND lower(coalesce(registration_number,''))=lower(?))) LIMIT 1""",
-                (checked["country_code"],checked["name"],_clean(data.get("registration_number"),100),
-                 _clean(data.get("registration_number"),100)),
-            ).fetchone()
-            if duplicate:
-                _record_event(connection,row["id"],None,None,"application.duplicate_flagged",{"match_type":"name_or_registration"})
+            duplicates = _find_duplicate_candidates(connection, checked["country_code"], {
+                **data, **checked,
+            })
+            unresolved_duplicates = []
+            for match in duplicates:
+                prior = connection.execute(
+                    """SELECT status FROM onboarding_duplicate_reviews
+                       WHERE application_id=? AND school_id=?""",
+                    (row["id"],match["school_id"]),
+                ).fetchone()
+                if prior and prior["status"] == "not_duplicate":
+                    continue
+                if not prior:
+                    connection.execute(
+                        """INSERT INTO onboarding_duplicate_reviews
+                           (application_id,school_id,match_signals_json)
+                           VALUES (?,?,?)""",
+                        (row["id"],match["school_id"],json.dumps(match["signals"])),
+                    )
+                unresolved_duplicates.append(match)
+            if unresolved_duplicates:
+                _record_event(connection,row["id"],None,None,"application.duplicate_flagged",
+                              {"candidate_count":len(unresolved_duplicates),"signal_types":sorted({
+                                  signal for match in unresolved_duplicates for signal in match["signals"]
+                              })})
                 connection.commit()
-                return _json_error("possible_duplicate","An institution with matching identity details may already exist. Contact platform support for review.",409)
+                return _json_error("possible_duplicate","An institution with matching identity details may already exist. Your application has been referred for a private platform review.",409)
             slug_base = re.sub(r"[^a-z0-9]+","-",checked["name"].lower()).strip("-")[:55] or "institution"
             reserved_slugs = {"admin","api","login","logout","register","platform","www","school","schools"}
             if slug_base in reserved_slugs:
@@ -618,6 +882,16 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
                  _clean(data.get("contact_phone"),40) or None),
             )
             school_id = cursor.lastrowid
+            connection.execute(
+                """UPDATE school_institution_profiles SET display_name=?,establishment_date=?,
+                   educational_levels_json=?,education_system=?,curriculum_references_json=?,
+                   instruction_languages_json=?,institution_services_json=?,verification_status='pending',
+                   updated_at=CURRENT_TIMESTAMP WHERE school_id=?""",
+                (checked["display_name"],checked["establishment_date"],
+                 json.dumps(checked["educational_levels"]),checked["education_system"],
+                 json.dumps(checked["curriculum_references"]),json.dumps(checked["instruction_languages"]),
+                 json.dumps(checked["institution_services"]),school_id),
+            )
             if group_id is not None:
                 connection.execute(
                     "INSERT INTO school_group_memberships(group_id,school_id,relationship_type) VALUES (?,?,'member')",
@@ -674,19 +948,59 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
             return _json_error("validation_error","Requirements must be a small JSON object.",422)
         if any(not isinstance(k,str) or not (isinstance(v,(str,bool,int)) or (k == 'required_fields' and isinstance(v,list) and all(isinstance(x,str) for x in v))) for k,v in requirements.items()):
             return _json_error("validation_error","Requirement settings must use simple key/value fields.",422)
+        category_values = payload.get("institution_categories", [])
+        division_values = payload.get("administrative_divisions", [])
+        language_values = payload.get("supported_languages", [])
+        document_values = payload.get("document_requirements", [])
+        allowed_categories = {
+            "early_childhood","primary","secondary","combined","vocational","technical",
+            "tertiary","special_education","other"
+        }
+        for field, values, maximum in (
+            ("institution_categories", category_values, 9),
+            ("administrative_divisions", division_values, 100),
+            ("supported_languages", language_values, 40),
+            ("document_requirements", document_values, 30),
+        ):
+            if not isinstance(values, list) or len(values) > maximum or any(
+                not isinstance(value, str) or not value.strip() or len(value.strip()) > 100
+                for value in values
+            ):
+                return _json_error("validation_error",field+" must be a bounded list of text values.",422)
+        if category_values and not set(category_values).issubset(allowed_categories):
+            return _json_error("validation_error","One or more institution categories are unsupported.",422)
+        date_format = _clean(payload.get("date_format") or "YYYY-MM-DD", 32)
+        phone_format_hint = _clean(payload.get("phone_format_hint"), 100)
+        if not date_format:
+            return _json_error("validation_error","A date format label is required.",422)
         connection = connection_factory()
         try:
             connection.execute(
                 """INSERT INTO country_requirement_profiles
-                   (country_code,country_name,region_label,region_required,registration_number_required,requirements_json,active,version,updated_at)
-                   VALUES (?,?,?,?,?,?,1,1,CURRENT_TIMESTAMP)
+                   (country_code,country_name,region_label,region_required,registration_number_required,
+                    requirements_json,administrative_divisions_json,institution_categories_json,
+                    supported_languages_json,document_requirements_json,date_format,phone_format_hint,
+                    active,version,updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,1,CURRENT_TIMESTAMP)
                    ON CONFLICT(country_code) DO UPDATE SET country_name=excluded.country_name,
                    region_label=excluded.region_label,region_required=excluded.region_required,
                    registration_number_required=excluded.registration_number_required,
-                   requirements_json=excluded.requirements_json,active=1,version=country_requirement_profiles.version+1,
+                   requirements_json=excluded.requirements_json,
+                   administrative_divisions_json=excluded.administrative_divisions_json,
+                   institution_categories_json=excluded.institution_categories_json,
+                   supported_languages_json=excluded.supported_languages_json,
+                   document_requirements_json=excluded.document_requirements_json,
+                   date_format=excluded.date_format,phone_format_hint=excluded.phone_format_hint,
+                   active=1,version=country_requirement_profiles.version+1,
                    updated_at=CURRENT_TIMESTAMP""",
                 (code,name,region_label,1 if payload.get("region_required") else 0,
-                 1 if payload.get("registration_number_required") else 0,json.dumps(requirements,sort_keys=True)),
+                 1 if payload.get("registration_number_required") else 0,
+                 json.dumps(requirements,sort_keys=True),
+                 json.dumps(list(dict.fromkeys(x.strip() for x in division_values))),
+                 json.dumps(list(dict.fromkeys(category_values))),
+                 json.dumps(list(dict.fromkeys(x.strip() for x in language_values))),
+                 json.dumps(list(dict.fromkeys(x.strip() for x in document_values))),
+                 date_format,phone_format_hint),
             )
             _record_event(connection,None,None,int(current_user.id),"country.requirements_updated",
                           {"country_code":code,"region_required":bool(payload.get("region_required")),
@@ -794,42 +1108,128 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
             return _json_error("validation_error","Administrator name and valid email are required.",422)
         connection = connection_factory()
         try:
-            school = connection.execute("SELECT name,lifecycle_status FROM schools WHERE id=?",(school_id,)).fetchone()
+            school = connection.execute(
+                "SELECT name,status,lifecycle_status FROM schools WHERE id=?",
+                (school_id,),
+            ).fetchone()
             if not school:
                 abort(404)
-            if school["lifecycle_status"] != "active":
+            if school["lifecycle_status"] != "active" or school["status"] != "active":
                 return _json_error("school_not_active","Administrator invitations are available only after institution activation.",409)
             existing = connection.execute(
-                "SELECT id FROM users WHERE lower(username)=lower(?) OR lower(email)=lower(?)",(email,email)
+                """SELECT id,email,status,is_super_admin FROM users
+                   WHERE lower(username)=lower(?) OR lower(email)=lower(?)""",
+                (email,email),
             ).fetchone()
+            if existing and (existing["email"] or "").strip().lower() != email:
+                return _json_error("account_email_mismatch","Use the email address already verified on the existing account.",409)
+            if existing and (existing["status"] != "active" or existing["is_super_admin"]):
+                return _json_error("account_not_eligible","This account cannot be invited as an institutional administrator.",409)
             if existing:
-                return _json_error("account_exists","An account with this email/username already exists. Use the existing account invitation workflow.",409)
-            pending = connection.execute(
-                """SELECT 1 FROM school_admin_invitations
-                   WHERE school_id=? AND lower(email)=lower(?) AND accepted_at IS NULL AND expires_at>? LIMIT 1""",
-                (school_id,email,_stamp()),
-            ).fetchone()
-            if pending:
-                return _json_error("invitation_exists","A valid invitation already exists for this administrator.",409)
+                existing_membership = connection.execute(
+                    """SELECT role,status FROM school_memberships
+                       WHERE user_id=? AND school_id=? AND campus_id IS NULL""",
+                    (existing["id"],school_id),
+                ).fetchone()
+                if existing_membership:
+                    return _json_error(
+                        "membership_exists",
+                        "This account already has a school-level membership. Manage that membership instead of issuing another invitation.",
+                        409,
+                    )
             token = secrets.token_urlsafe(40)
             expires = _stamp(_now()+timedelta(hours=72))
-            connection.execute(
-                """INSERT INTO school_admin_invitations(school_id,email,full_name,token_hash,expires_at,invited_by)
-                   VALUES (?,?,?,?,?,?)""",
-                (school_id,email,full_name,_token_hash(token),expires,int(current_user.id)),
-            )
-            accept_url = request.host_url.rstrip("/") + "/school-network/invitations/accept#token=" + token
-            _queue_email(connection,email,"Invitation to administer "+school["name"],
-                         "You have been invited to administer "+school["name"]+". Open this secure invitation link to set your password: "+
-                         accept_url+"\nThis single-use invitation expires in 72 hours.")
-            _record_event(connection,None,school_id,int(current_user.id),"administrator.invitation_issued",
-                          {"email":email,"expires_at":expires})
+            if existing:
+                # Link the existing global account; never create a duplicate user.
+                pending = connection.execute(
+                    """SELECT 1 FROM membership_invitations
+                       WHERE school_id=? AND lower(email)=lower(?) AND status='pending' AND expires_at>? LIMIT 1""",
+                    (school_id,email,_stamp()),
+                ).fetchone()
+                if pending:
+                    return _json_error("invitation_exists","A valid invitation already exists for this administrator.",409)
+                connection.execute(
+                    """INSERT INTO membership_invitations
+                       (email,token_hash,school_id,campus_id,role,invited_by,expires_at)
+                       VALUES (?, ?, ?, NULL, 'school_admin', ?, ?)""",
+                    (email,_token_hash(token),school_id,int(current_user.id),expires),
+                )
+                accept_url = request.host_url.rstrip("/") + "/identity/invitations/accept?token=" + token
+                _queue_email(connection,email,"Invitation to join "+school["name"],
+                             "You have been invited to administer "+school["name"]+". Sign in to your existing account with this email, then accept the invitation: "+
+                             accept_url+"\nThis single-use invitation expires in 72 hours.")
+                event_type = "administrator.existing_account_invitation_issued"
+                invitation_type = "existing_account_link"
+            else:
+                pending = connection.execute(
+                    """SELECT 1 FROM school_admin_invitations
+                       WHERE school_id=? AND lower(email)=lower(?) AND accepted_at IS NULL
+                         AND revoked_at IS NULL AND expires_at>? LIMIT 1""",
+                    (school_id,email,_stamp()),
+                ).fetchone()
+                if pending:
+                    return _json_error("invitation_exists","A valid invitation already exists for this administrator.",409)
+                connection.execute(
+                    """INSERT INTO school_admin_invitations(school_id,email,full_name,token_hash,expires_at,invited_by)
+                       VALUES (?,?,?,?,?,?)""",
+                    (school_id,email,full_name,_token_hash(token),expires,int(current_user.id)),
+                )
+                accept_url = request.host_url.rstrip("/") + "/school-network/invitations/accept#token=" + token
+                _queue_email(connection,email,"Invitation to administer "+school["name"],
+                             "You have been invited to administer "+school["name"]+". Open this secure invitation link to set your password: "+
+                             accept_url+"\nThis single-use invitation expires in 72 hours.")
+                event_type = "administrator.invitation_issued"
+                invitation_type = "new_account"
+            _record_event(connection,None,school_id,int(current_user.id),event_type,
+                          {"email":email,"expires_at":expires,"invitation_type":invitation_type})
             connection.commit()
             return jsonify({"data":{"school_id":school_id,"email":email,"expires_at":expires,
-                                    "notification_queued":True}}),202
+                                    "invitation_type":invitation_type,"notification_queued":True}}),202
         except sqlite3.IntegrityError:
             connection.rollback()
             return _json_error("invitation_exists","A pending invitation already exists for this administrator.",409)
+        finally:
+            connection.close()
+
+    @bp.delete("/api/v1/onboarding/schools/<int:school_id>/invitations/<invitation_type>/<int:invitation_id>")
+    @login_required
+    def revoke_administrator_invitation(school_id, invitation_type, invitation_id):
+        from authorization import require_permission
+        require_permission("platform.manage_operators", connection_factory)
+        connection = connection_factory()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            if invitation_type == "new_account":
+                invitation = connection.execute(
+                    """SELECT id FROM school_admin_invitations
+                       WHERE id=? AND school_id=? AND accepted_at IS NULL AND revoked_at IS NULL""",
+                    (invitation_id,school_id),
+                ).fetchone()
+                if invitation is None:
+                    abort(404)
+                connection.execute(
+                    "UPDATE school_admin_invitations SET revoked_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (invitation_id,),
+                )
+            elif invitation_type == "existing_account_link":
+                invitation = connection.execute(
+                    """SELECT id FROM membership_invitations
+                       WHERE id=? AND school_id=? AND status='pending'""",
+                    (invitation_id,school_id),
+                ).fetchone()
+                if invitation is None:
+                    abort(404)
+                connection.execute(
+                    "UPDATE membership_invitations SET status='revoked' WHERE id=?",
+                    (invitation_id,),
+                )
+            else:
+                return _json_error("invalid_invitation_type","Choose new_account or existing_account_link.",422)
+            _record_event(connection,None,school_id,int(current_user.id),
+                          "administrator.invitation_revoked",
+                          {"invitation_id":invitation_id,"invitation_type":invitation_type})
+            connection.commit()
+            return jsonify({"data":{"invitation_id":invitation_id,"status":"revoked"}})
         finally:
             connection.close()
 
@@ -850,7 +1250,8 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
         try:
             connection.execute("BEGIN IMMEDIATE")
             invitation = connection.execute(
-                "SELECT * FROM school_admin_invitations WHERE token_hash=? AND accepted_at IS NULL",
+                """SELECT * FROM school_admin_invitations
+                   WHERE token_hash=? AND accepted_at IS NULL AND revoked_at IS NULL""",
                 (_token_hash(token),),
             ).fetchone()
             if not invitation or invitation["expires_at"] < _stamp():

@@ -22,6 +22,8 @@
       <label class="form-label" for="legal_name">Legal / registered name</label>
       <input class="form-control" id="legal_name" maxlength="200">
     </div>
+    <div class="col-12 col-md-6"><label class="form-label" for="display_name">Public display name</label><input class="form-control" id="display_name" maxlength="160"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="establishment_date">Date established</label><input class="form-control" id="establishment_date" type="date"></div>
     <div class="col-12 col-md-6">
       <label class="form-label" for="institution_type">Institution relationship</label>
       <select class="form-select" id="institution_type"><option value="independent">Independent institution</option><option value="group_affiliated">Affiliated school group</option></select>
@@ -45,7 +47,7 @@
     <div class="col-12 col-md-6"><label class="form-label" for="owner_name">Owner / responsible authority</label><input class="form-control" id="owner_name" maxlength="160"></div>
     <div class="col-12 col-md-6"><label class="form-label" for="registration_number">Institutional registration / license number</label><input class="form-control" id="registration_number" maxlength="100"></div>
     <div class="col-12 col-md-6"><label class="form-label" for="city">City / locality *</label><input class="form-control" id="city" maxlength="100" required></div>
-    <div class="col-12 col-md-6"><label class="form-label" id="region-label" for="region">Administrative region</label><input class="form-control" id="region" maxlength="100"></div>
+    <div class="col-12 col-md-6"><label class="form-label" id="region-label" for="region">Administrative region</label><input class="form-control" id="region" maxlength="100" list="region-options"><datalist id="region-options"></datalist></div>
     <div class="col-12 col-md-6"><label class="form-label" for="address_line1">Street / physical address</label><input class="form-control" id="address_line1" maxlength="180"></div>
     <div class="col-12 col-md-6"><label class="form-label" for="postal_code">Postal code</label><input class="form-control" id="postal_code" maxlength="24"></div>
     <div class="col-12 col-md-6"><label class="form-label" for="contact_email">Institutional / application email *</label><input class="form-control" id="contact_email" type="email" maxlength="254" required></div>
@@ -54,6 +56,13 @@
     <div class="col-12 col-md-6"><label class="form-label" for="administrator_email">Proposed administrator email *</label><input class="form-control" id="administrator_email" type="email" maxlength="254" required></div>
     <div class="col-12 col-md-6"><label class="form-label" for="website_url">Official website</label><input class="form-control" id="website_url" type="url" maxlength="255" placeholder="https://"></div>
     <div class="col-12"><label class="form-label" for="description">Institution profile</label><textarea class="form-control" id="description" rows="3" maxlength="2000"></textarea></div>
+    <div class="col-12"><h2 class="h5">Education profile</h2><p class="text-secondary small">Enter values that apply to your institution. Separate multiple entries with commas.</p></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="educational_levels">Educational levels served</label><input class="form-control" id="educational_levels" placeholder="Early years, Primary, Secondary"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="education_system">Education system</label><input class="form-control" id="education_system" maxlength="120" placeholder="National or international system"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="curriculum_references">Curriculum references</label><input class="form-control" id="curriculum_references" placeholder="Curriculum or accreditation framework"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="instruction_languages">Languages of instruction</label><input class="form-control" id="instruction_languages" placeholder="English, French"></div>
+    <div class="col-12 col-md-6"><label class="form-label" for="institution_services">Institution services</label><input class="form-control" id="institution_services" placeholder="Boarding, day, transport"></div>
+    <div class="col-12"><p class="form-text mb-0">Country-specific document requirements may be shown during review. Secure document upload is not enabled until private storage and file-scanning controls are configured.</p></div>
     <div class="col-12"><h2 class="h5">Requested services</h2><p class="text-secondary small">Select the systems your institution wants to use. You can configure them after activation.</p><div id="service-options" class="row g-2"></div></div>
     <div class="col-12"><h2 class="h5">Resume a saved application</h2></div>
     <div class="col-12 col-md-5"><label class="form-label" for="resume-reference">Application reference</label><input class="form-control" id="resume-reference" placeholder="ONB-…"></div>
@@ -74,7 +83,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const alertBox = $("onboarding-alert");
-  const fields = ["name","legal_name","institution_type","classification","ownership_type","owner_name","registration_number","city","region","address_line1","postal_code","contact_email","contact_phone","administrator_name","administrator_email","website_url","description"];
+  const fields = ["name","legal_name","display_name","establishment_date","institution_type","classification","ownership_type","owner_name","registration_number","city","region","address_line1","postal_code","contact_email","contact_phone","administrator_name","administrator_email","website_url","description","educational_levels","education_system","curriculum_references","instruction_languages","institution_services"];
   let reference = "";
   let resumeToken = "";
   let countryProfiles = [];
@@ -95,6 +104,9 @@
     data.country_code = $("country_code").value === "OTHER" ? $("other-country-code").value.trim().toUpperCase() : $("country_code").value;
     data.group_id = $("group_id").value ? Number($("group_id").value) : null;
     data.county = data.region;
+    ["educational_levels","curriculum_references","instruction_languages","institution_services"].forEach(key => {
+      data[key] = $(key).value.split(",").map(value => value.trim()).filter(Boolean);
+    });
     data.requested_services = Array.from(document.querySelectorAll("[name='requested_services']:checked")).map(x => x.value);
     data.website = $("website").value;
     return data;
@@ -145,7 +157,25 @@
     $("owner_name").required = required.includes("owner_name");
     $("contact_phone").required = required.includes("contact_phone");
     $("website_url").required = required.includes("website_url");
-    $("country-guidance").textContent = profile ? "Country profile version " + profile.version + ". " + (profile.registration_number_required || required.includes("registration_number") ? "Institutional registration number is required." : "") : "Enter the ISO alpha-2 code for your country. General registration rules will apply until a country profile is configured.";
+    const divisions = profile && profile.administrative_divisions_json ? JSON.parse(profile.administrative_divisions_json) : [];
+    const divisionList = $("region-options");
+    divisionList.replaceChildren(...divisions.map(value => new Option(value,value)));
+    const categories = profile && profile.institution_categories_json ? JSON.parse(profile.institution_categories_json) : [];
+    const defaultCategories = ["early_childhood","primary","secondary","combined","vocational","technical","tertiary","special_education","other"];
+    const activeCategories = categories.length ? categories : defaultCategories;
+    const current = $("classification").value;
+    $("classification").replaceChildren(new Option("Select",""));
+    activeCategories.forEach(value => $("classification").add(new Option(value.replaceAll("_"," ").replace(/\b\w/g,letter => letter.toUpperCase()),value)));
+    if (activeCategories.includes(current)) $("classification").value = current;
+    const docs = profile && profile.document_requirements_json ? JSON.parse(profile.document_requirements_json) : [];
+    const languages = profile && profile.supported_languages_json ? JSON.parse(profile.supported_languages_json) : [];
+    $("country-guidance").textContent = profile ? "Country profile version " + profile.version + ". " +
+      (profile.registration_number_required || required.includes("registration_number") ? "Institutional registration number is required. " : "") +
+      (docs.length ? "Documents may be requested during verification: " + docs.join(", ") + ". " : "") +
+      (languages.length ? "Supported instruction languages: " + languages.join(", ") + ". " : "") +
+      (profile.date_format ? "Date guidance: " + profile.date_format + ". " : "") +
+      (profile.phone_format_hint ? "Phone guidance: " + profile.phone_format_hint + "." : "") :
+      "Enter the ISO alpha-2 code for your country. General registration rules will apply until a country profile is configured.";
   });
   $("save-draft").addEventListener("click", async () => {
     try {
@@ -170,7 +200,11 @@
       if (!reference || !resumeToken) throw new Error("Enter both the application reference and resume token.");
       const saved = await request("/api/v1/onboarding/applications/" + reference,"GET",null,resumeToken);
       const data = saved.application || {};
-      fields.forEach(key => { if (data[key] !== undefined && $(key)) $(key).value = data[key] || ""; });
+      fields.forEach(key => {
+        if (data[key] !== undefined && $(key)) {
+          $(key).value = Array.isArray(data[key]) ? data[key].join(", ") : (data[key] || "");
+        }
+      });
       const knownCountry = countryProfiles.some(item => item.country_code === saved.country_code);
       $("country_code").value = knownCountry ? saved.country_code : "OTHER";
       if (!knownCountry) $("other-country-code").value = saved.country_code;
