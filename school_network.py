@@ -608,6 +608,17 @@ def create_school_network_blueprint(connection_factory):
             changes = {key: payload[key] for key in allowed if key in payload}
             if not changes:
                 return jsonify({"error": {"code": "no_changes", "message": "No editable fields were supplied."}}), 400
+            sensitive_fields = {
+                "name", "legal_name", "institution_type", "classification",
+                "ownership_type", "owner_name", "registration_number",
+                "country_code", "contact_email",
+            }
+            if access != "platform" and sensitive_fields.intersection(changes):
+                return jsonify({"error": {
+                    "code": "sensitive_change_requires_review",
+                    "message": "Institution identity, ownership, registration and official contact changes require a platform-reviewed profile change request.",
+                    "endpoint": "/api/v1/schools/" + str(school_id) + "/institution-profile",
+                }}), 409
             merged = {key: row[key] for key in row.keys()}
             merged.update(changes)
             checked, errors = _validate_school(merged, require_registration=False)
