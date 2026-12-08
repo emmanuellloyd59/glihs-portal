@@ -440,11 +440,20 @@ class InternationalOnboardingTests(unittest.TestCase):
                 """INSERT INTO schools(name,slug,status,lifecycle_status,country_code)
                    VALUES ('Existing Account School','existing-account-school','active','active','LR')"""
             ).lastrowid
+            home_school_id = connection.execute(
+                """INSERT INTO schools(name,slug,status,lifecycle_status,country_code)
+                   VALUES ('Existing User Home School','existing-user-home-school','active','active','GH')"""
+            ).lastrowid
             existing_user_id = connection.execute(
                 """INSERT INTO users(username,full_name,email,password_hash,role,status,is_super_admin,school_id)
-                   VALUES ('existing-admin','Existing Admin','existing-admin@example.test',?,'school_admin','active',0,NULL)""",
-                (generate_password_hash("existing-admin-password-2026"),),
+                   VALUES ('existing-admin','Existing Admin','existing-admin@example.test',?,'school_admin','active',0,?)""",
+                (generate_password_hash("existing-admin-password-2026"), home_school_id),
             ).lastrowid
+            connection.execute(
+                """INSERT INTO school_memberships(user_id,school_id,role,status,is_primary,accepted_at)
+                   VALUES (?,?,'school_admin','active',1,CURRENT_TIMESTAMP)""",
+                (existing_user_id, home_school_id),
+            )
             connection.commit()
         finally:
             connection.close()
