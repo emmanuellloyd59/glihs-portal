@@ -204,6 +204,16 @@ def _clean(value, limit=255):
     return str(value).strip()[:limit]
 
 
+def _valid_optional_email(value):
+    """Accept an omitted email or a syntactically plausible address."""
+    return not value or bool(re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value))
+
+
+def _valid_optional_country_code(value):
+    """Country identifiers use ISO-style two-letter codes when supplied."""
+    return not value or bool(re.fullmatch(r"[A-Z]{2}", value))
+
+
 def _slugify(value):
     normalized = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "-", normalized.lower()).strip("-")
@@ -658,8 +668,14 @@ def create_school_network_blueprint(connection_factory):
         code = _clean(payload.get("code"), 32).upper()
         name = _clean(payload.get("name"), 160)
         campus_type = _clean(payload.get("campus_type") or "standard", 40)
+        country_code = _clean(payload.get("country_code"), 2).upper()
+        contact_email = _clean(payload.get("contact_email"), 254).lower()
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,31}", code) or len(name) < 2:
             return jsonify({"error": {"code": "validation_error", "message": "Campus code and name are required and must be valid."}}), 422
+        if not campus_type or not _valid_optional_country_code(country_code):
+            return jsonify({"error": {"code": "validation_error", "message": "Campus type or country code is invalid."}}), 422
+        if not _valid_optional_email(contact_email):
+            return jsonify({"error": {"code": "validation_error", "message": "Enter a valid campus contact email address."}}), 422
         connection = connection_factory()
         try:
             school = connection.execute("SELECT lifecycle_status FROM schools WHERE id=?", (school_id,)).fetchone()
@@ -674,8 +690,7 @@ def create_school_network_blueprint(connection_factory):
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (school_id, code, name, campus_type, _clean(payload.get("address_line1"), 180) or None,
                  _clean(payload.get("city"), 100) or None, _clean(payload.get("county"), 100) or None,
-                 _clean(payload.get("country_code"), 2).upper() or None,
-                 _clean(payload.get("contact_email"), 254).lower() or None,
+                 country_code or None, contact_email or None,
                  _clean(payload.get("contact_phone"), 40) or None,
                  1 if payload.get("is_main") is True else 0),
             )
@@ -705,6 +720,12 @@ def create_school_network_blueprint(connection_factory):
             return jsonify({"error": {"code": "validation_error", "message": "Invalid campus status."}}), 422
         if "name" in changes and len(_clean(changes["name"], 160)) < 2:
             return jsonify({"error": {"code": "validation_error", "message": "Campus name is required."}}), 422
+        if "campus_type" in changes and not _clean(changes["campus_type"], 40):
+            return jsonify({"error": {"code": "validation_error", "message": "Campus type is required."}}), 422
+        if "contact_email" in changes and not _valid_optional_email(_clean(changes["contact_email"], 254).lower()):
+            return jsonify({"error": {"code": "validation_error", "message": "Enter a valid campus contact email address."}}), 422
+        if "country_code" in changes and not _valid_optional_country_code(_clean(changes["country_code"], 2).upper()):
+            return jsonify({"error": {"code": "validation_error", "message": "Country code must contain two letters."}}), 422
         connection = connection_factory()
         try:
             campus = connection.execute(
@@ -747,6 +768,9 @@ def create_school_network_blueprint(connection_factory):
         contact_type = _clean(payload.get("contact_type") or "general", 24)
         if contact_type not in {"general", "admissions", "principal", "owner", "finance", "technical", "other"}:
             return jsonify({"error": {"code": "validation_error", "message": "Invalid contact type."}}), 422
+        email = _clean(payload.get("email"), 254).lower()
+        if not _valid_optional_email(email):
+            return jsonify({"error": {"code": "validation_error", "message": "Enter a valid institutional contact email address."}}), 422
         campus_id = payload.get("campus_id")
         connection = connection_factory()
         try:
@@ -766,7 +790,7 @@ def create_school_network_blueprint(connection_factory):
                    (school_id, campus_id, contact_type, full_name, job_title, email, phone, is_primary)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (school_id, campus_id, contact_type, _clean(payload.get("full_name"), 160) or None,
-                 _clean(payload.get("job_title"), 100) or None, _clean(payload.get("email"), 254).lower() or None,
+                 _clean(payload.get("job_title"), 100) or None, email or None,
                  _clean(payload.get("phone"), 40) or None, 1 if payload.get("is_primary") is True else 0),
             )
             _audit(connection, "school_contact.created", school_id, details={"contact_id": cursor.lastrowid})
