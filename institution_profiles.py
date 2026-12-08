@@ -89,6 +89,12 @@ def initialize_institution_profile_schema(connection_factory):
         );
         CREATE INDEX IF NOT EXISTS idx_school_profile_change_requests
             ON school_profile_change_requests(school_id, status, created_at);
+        CREATE TRIGGER IF NOT EXISTS trg_school_profile_after_insert
+        AFTER INSERT ON schools
+        BEGIN
+            INSERT OR IGNORE INTO school_institution_profiles(school_id,display_name)
+            VALUES (NEW.id,NEW.name);
+        END;
         """)
         schools = connection.execute(
             "SELECT id,name FROM schools ORDER BY id"
@@ -334,8 +340,13 @@ def create_institution_profile_blueprint(connection_factory):
                 _audit(connection, int(current_user.id), school_id,
                        "school.profile_sensitive_change_requested",
                        {"request_id": request_id, "fields": sorted(sensitive)})
-            version = _record_version(
-                connection, school_id, int(current_user.id), "institution profile updated"
+            version = (
+                _record_version(connection, school_id, int(current_user.id), "institution profile updated")
+                if changes or ordinary else
+                connection.execute(
+                    "SELECT version FROM school_institution_profiles WHERE school_id=?",
+                    (school_id,),
+                ).fetchone()["version"]
             )
             _audit(connection, int(current_user.id), school_id,
                    "school.institution_profile_updated",
