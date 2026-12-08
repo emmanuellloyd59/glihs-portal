@@ -3093,6 +3093,14 @@ app.register_blueprint(
     create_school_onboarding_blueprint(get_db_connection, _is_platform_owner)
 )
 
+# Institution profile extensions, version history and controlled sensitive-field review.
+from institution_profiles import (
+    create_institution_profile_blueprint,
+    initialize_institution_profile_schema,
+)
+initialize_institution_profile_schema(get_db_connection)
+app.register_blueprint(create_institution_profile_blueprint(get_db_connection))
+
 # Centralized tenant-owned configuration with additive legacy-settings backfill.
 from school_configuration import (
     create_school_configuration_blueprint,
