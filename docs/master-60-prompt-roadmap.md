@@ -8,10 +8,10 @@
 ## Programme governance
 
 - Prompt 01 is recorded as completed through a read-only existing-system audit.
-- Prompts 02–05 have each been merged to `main` in order and passed the configured Python 3.11/3.14 CI matrix on their respective PR heads; formal Stage 1 owner acceptance remains pending.
-- Prompt 06 is the current governance and roadmap task.
-- Prompt-level completion is distinct from the presence of related code in GitHub. Existing implementation work may be partial, merged, unverified or not accepted.
-- Stage 2-related code and PRs already exist on main. Preserve them; do not infer that Stage 1 approval occurred. Further Stage 2 implementation remains gated until Stage 1 is reviewed and approved.
+- Prompts 02–05 were merged to `main` in order and passed the configured Python 3.11/3.14 CI matrix on their respective PR heads.
+- Prompt 06 was merged as PR #78; its exact PR-head CI run #1524 passed on Python 3.11 and 3.14.
+- The project owner explicitly approved Stage 1 on 2026-12-08. Stage 1 is owner-approved; Prompt 07 was subsequently accepted with its residual audit items documented.
+- Prompt-level completion remains distinct from the presence of related code in GitHub. Every prompt still requires exact implementation, test evidence, known limitations and owner approval.
 - Use the engineering backlog for implementation IDs, PRs, test evidence and detailed task tracking.
 
 ## Stage 1 — Platform Architecture and Foundation (Prompts 01–06)
@@ -21,17 +21,17 @@
 | # | Authoritative prompt title | Current prompt status |
 |---|---|---|
 | 01 | Comprehensive Existing-System Architecture Audit | Completed (read-only audit) |
-| 02 | Master Platform Architecture Design | Implemented and CI verified; Stage 1 owner acceptance pending |
-| 03 | Multi-Tenant Database and Data Isolation Architecture | Implemented and CI verified; Stage 1 owner acceptance pending |
-| 04 | Core Domain Model and Database Relationship Engineering | Implemented and CI verified; Stage 1 owner acceptance pending |
-| 05 | Modular Application Architecture and Flask Module Boundaries | Implemented and CI verified; Stage 1 owner acceptance pending |
-| 06 | Platform Governance, Engineering Standards and Technical Roadmap | In progress; supplementary deliverables prepared on this branch |
+| 02 | Master Platform Architecture Design | Implemented, CI verified and included in owner-approved Stage 1 |
+| 03 | Multi-Tenant Database and Data Isolation Architecture | Implemented, CI verified and included in owner-approved Stage 1 |
+| 04 | Core Domain Model and Database Relationship Engineering | Implemented, CI verified and included in owner-approved Stage 1 |
+| 05 | Modular Application Architecture and Flask Module Boundaries | Implemented, CI verified and included in owner-approved Stage 1 |
+| 06 | Platform Governance, Engineering Standards and Technical Roadmap | Implemented and CI verified (PR #78); included in owner-approved Stage 1 |
 
 **Dependencies:** Existing-system audit and all Stage 1 architecture decisions.  
 **Deliverables:** Architecture baseline, tenant/data model, domain model, module boundaries, governance policy, ADRs, standards, security checklist, risk/debt registers, full roadmap and stage gates.  
 **Technical risks:** Legacy compatibility, tenant isolation, table-rebuild migrations, hidden module coupling, incomplete PostgreSQL work, and insufficient production recovery evidence.  
 **Testing:** Existing regression suite; migration/legacy fixture tests; cross-tenant positive/negative tests; auth/session tests; import-boundary tests as extraction proceeds.  
-**Acceptance:** All six prompts reviewed together; no unresolved critical architecture/data/security decision; owner signs off; existing accounts, records and workflows remain protected. Stage 2 gate must be explicitly approved.
+**Acceptance:** Owner approval recorded 2026-12-08 after review of all six Stage 1 deliverables. This approval authorizes Stage 2 implementation subject to each prompt's own review, testing and merge gates.
 
 ## Stage 2 — School Network and Institutional Foundation (Prompts 07–12)
 
@@ -39,8 +39,8 @@
 
 | # | Authoritative prompt title | Prompt status |
 |---|---|---|
-| 07 | School Network Management Architecture | In progress; existing-system audit, scoped hardening and design deliverable on `feature/prompt-07-school-network-audit-hardening` |
-| 08 | Institution Registration and Institutional Profiles | Planned; related code exists, prompt acceptance pending |
+| 07 | School Network Management Architecture | Accepted by owner; PR #79 merged to `main` (merge commit `1cd7191`); Python 3.11/3.14 CI passed; residual work remains in its audit backlog |
+| 08 | Institution Registration and Institutional Profiles | In progress on `feature/prompt-08-institution-registration-profiles`; design and implementation underway; exact-head CI and owner acceptance pending |
 | 09 | School, Organization and Campus Hierarchy Management | Planned; related code exists, prompt acceptance pending |
 | 10 | Institution Verification, Approval and Activation Workflows | Planned; related code exists, prompt acceptance pending |
 | 11 | School Administration and Institutional Access Management | Planned; related code exists, prompt acceptance pending |
