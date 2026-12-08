@@ -172,7 +172,9 @@
     $("country-guidance").textContent = profile ? "Country profile version " + profile.version + ". " +
       (profile.registration_number_required || required.includes("registration_number") ? "Institutional registration number is required. " : "") +
       (docs.length ? "Documents may be requested during verification: " + docs.join(", ") + ". " : "") +
-      (languages.length ? "Supported instruction languages: " + languages.join(", ") + "." : "") :
+      (languages.length ? "Supported instruction languages: " + languages.join(", ") + ". " : "") +
+      (profile.date_format ? "Date guidance: " + profile.date_format + ". " : "") +
+      (profile.phone_format_hint ? "Phone guidance: " + profile.phone_format_hint + "." : "") :
       "Enter the ISO alpha-2 code for your country. General registration rules will apply until a country profile is configured.";
   });
   $("save-draft").addEventListener("click", async () => {
