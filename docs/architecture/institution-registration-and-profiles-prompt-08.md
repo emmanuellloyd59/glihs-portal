@@ -231,7 +231,12 @@ The repository CI workflow runs:
 python -m unittest discover -s tests -v
 ```
 
-on Python 3.11 and 3.14. CI results must be checked against the latest branch head before reporting success. A passing CI run does not certify production storage, legal compliance, all legacy-route tenant isolation, real SMTP delivery or browser accessibility.
+on Python 3.11 and 3.14. Exact-head verification for commit `10a84b3f49d4b57470db416ace72190aa0a02a2f` completed successfully:
+
+- Push workflow run #1606: Python 3.11 and 3.14 passed; 283 tests per runtime.
+- Pull-request workflow run #1607: Python 3.11 and 3.14 passed; 283 tests per runtime.
+
+A passing CI run does not certify production storage, legal compliance, all legacy-route tenant isolation, real SMTP delivery or browser accessibility.
 
 ## 13. Acceptance matrix
 
@@ -245,17 +250,17 @@ on Python 3.11 and 3.14. CI results must be checked against the latest branch he
 | Duplicate detection | Expanded and review queue implemented; test verification pending |
 | Institutional profiles defined | Additive profile extension implemented |
 | Profile updates controlled and auditable | Version history, sensitive review and scoped profile page implemented; test verification pending |
-| Tenant isolation enforced and tested | Focused profile endpoint tests added; full platform certification remains open |
-| Existing records/workflows compatible | Additive SQLite changes; full regression verification pending |
+| Tenant isolation enforced and tested | Focused profile endpoint tests passed in the 283-test Python 3.11/3.14 CI matrix; full platform certification remains open |
+| Existing records/workflows compatible | Additive SQLite changes; full 283-test regression suite passed on Python 3.11 and 3.14 |
 | Verified issues corrected or documented | Findings and residual actions documented |
 
 ## 14. Required remaining gates
 
 Prompt 08 must not be marked accepted until:
 
-1. The complete Python 3.11 and 3.14 CI matrix passes on the exact final branch head.
-2. New tests and existing registration regression tests pass.
-3. Profile-change authorization and existing-account invitations are reviewed against actual role scopes.
+1. The complete Python 3.11 and 3.14 CI matrix passes on the exact final branch head. **Complete for commit `10a84b3` (283 tests per runtime).**
+2. New tests and existing registration regression tests pass. **Complete for the exact tested commit.**
+3. Profile-change authorization and existing-account invitations are reviewed against actual role scopes. **Implemented and covered by regression tests; independent security review remains required.**
 4. The public profile and duplicate review routes receive an independent security review.
 5. Browser and accessibility review of the expanded registration form is completed.
 6. Secure supporting-document storage and logo upload are either implemented with verified controls or explicitly deferred by the project owner.
