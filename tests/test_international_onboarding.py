@@ -598,6 +598,15 @@ class InternationalOnboardingTests(unittest.TestCase):
         self.assertEqual(json.loads(country["document_requirements_json"]), ["registration_certificate","ownership_proof"])
         self.assertEqual(country["date_format"], "DD/MM/YYYY")
 
+    def test_malformed_website_url_is_rejected_without_crashing_duplicate_screening(self):
+        draft = self.create_and_verify_draft(self.payload(website_url="http://[invalid"))
+        submitted = self.client.post(
+            "/api/v1/onboarding/applications/" + draft["reference"] + "/submit",
+            json={"resume_token":draft["resume_token"]},
+        )
+        self.assertEqual(submitted.status_code, 422)
+        self.assertTrue(any("valid http://" in item for item in submitted.get_json()["error"]["messages"]))
+
     def test_duplicate_detection_flags_website_and_records_private_review(self):
         first_payload = self.payload(website_url="https://same-school.example.test")
         first = self.create_and_verify_draft(first_payload)
