@@ -1068,34 +1068,97 @@ def create_school_onboarding_blueprint(connection_factory, platform_owner_check)
             existing = connection.execute(
                 "SELECT id FROM users WHERE lower(username)=lower(?) OR lower(email)=lower(?)",(email,email)
             ).fetchone()
-            if existing:
-                return _json_error("account_exists","An account with this email/username already exists. Use the existing account invitation workflow.",409)
-            pending = connection.execute(
-                """SELECT 1 FROM school_admin_invitations
-                   WHERE school_id=? AND lower(email)=lower(?) AND accepted_at IS NULL AND expires_at>? LIMIT 1""",
-                (school_id,email,_stamp()),
-            ).fetchone()
-            if pending:
-                return _json_error("invitation_exists","A valid invitation already exists for this administrator.",409)
             token = secrets.token_urlsafe(40)
             expires = _stamp(_now()+timedelta(hours=72))
-            connection.execute(
-                """INSERT INTO school_admin_invitations(school_id,email,full_name,token_hash,expires_at,invited_by)
-                   VALUES (?,?,?,?,?,?)""",
-                (school_id,email,full_name,_token_hash(token),expires,int(current_user.id)),
-            )
-            accept_url = request.host_url.rstrip("/") + "/school-network/invitations/accept#token=" + token
-            _queue_email(connection,email,"Invitation to administer "+school["name"],
-                         "You have been invited to administer "+school["name"]+". Open this secure invitation link to set your password: "+
-                         accept_url+"\nThis single-use invitation expires in 72 hours.")
-            _record_event(connection,None,school_id,int(current_user.id),"administrator.invitation_issued",
-                          {"email":email,"expires_at":expires})
+            if existing:
+                # Link the existing global account; never create a duplicate user.
+                pending = connection.execute(
+                    """SELECT 1 FROM membership_invitations
+                       WHERE school_id=? AND lower(email)=lower(?) AND status='pending' AND expires_at>? LIMIT 1""",
+                    (school_id,email,_stamp()),
+                ).fetchone()
+                if pending:
+                    return _json_error("invitation_exists","A valid invitation already exists for this administrator.",409)
+                connection.execute(
+                    """INSERT INTO membership_invitations
+                       (email,token_hash,school_id,campus_id,role,invited_by,expires_at)
+                       VALUES (?, ?, ?, NULL, 'school_admin', ?, ?)""",
+                    (email,_token_hash(token),school_id,int(current_user.id),expires),
+                )
+                accept_url = request.host_url.rstrip("/") + "/identity/invitations/accept?token=" + token
+                _queue_email(connection,email,"Invitation to join "+school["name"],
+                             "You have been invited to administer "+school["name"]+". Sign in to your existing account with this email, then accept the invitation: "+
+                             accept_url+"\nThis single-use invitation expires in 72 hours.")
+                event_type = "administrator.existing_account_invitation_issued"
+                invitation_type = "existing_account_link"
+            else:
+                pending = connection.execute(
+                    """SELECT 1 FROM school_admin_invitations
+                       WHERE school_id=? AND lower(email)=lower(?) AND accepted_at IS NULL
+                         AND revoked_at IS NULL AND expires_at>? LIMIT 1""",
+                    (school_id,email,_stamp()),
+                ).fetchone()
+                if pending:
+                    return _json_error("invitation_exists","A valid invitation already exists for this administrator.",409)
+                connection.execute(
+                    """INSERT INTO school_admin_invitations(school_id,email,full_name,token_hash,expires_at,invited_by)
+                       VALUES (?,?,?,?,?,?)""",
+                    (school_id,email,full_name,_token_hash(token),expires,int(current_user.id)),
+                )
+                accept_url = request.host_url.rstrip("/") + "/school-network/invitations/accept#token=" + token
+                _queue_email(connection,email,"Invitation to administer "+school["name"],
+                             "You have been invited to administer "+school["name"]+". Open this secure invitation link to set your password: "+
+                             accept_url+"\nThis single-use invitation expires in 72 hours.")
+                event_type = "administrator.invitation_issued"
+                invitation_type = "new_account"
+            _record_event(connection,None,school_id,int(current_user.id),event_type,
+                          {"email":email,"expires_at":expires,"invitation_type":invitation_type})
             connection.commit()
             return jsonify({"data":{"school_id":school_id,"email":email,"expires_at":expires,
-                                    "notification_queued":True}}),202
+                                    "invitation_type":invitation_type,"notification_queued":True}}),202
         except sqlite3.IntegrityError:
             connection.rollback()
             return _json_error("invitation_exists","A pending invitation already exists for this administrator.",409)
+        finally:
+            connection.close()
+
+    @bp.delete("/api/v1/onboarding/schools/<int:school_id>/invitations/<int:invitation_id>")
+    @login_required
+    def revoke_administrator_invitation(school_id, invitation_id):
+        from authorization import require_permission
+        require_permission("platform.manage_operators", connection_factory)
+        connection = connection_factory()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            invitation = connection.execute(
+                """SELECT id FROM school_admin_invitations
+                   WHERE id=? AND school_id=? AND accepted_at IS NULL AND revoked_at IS NULL""",
+                (invitation_id,school_id),
+            ).fetchone()
+            if invitation:
+                connection.execute(
+                    "UPDATE school_admin_invitations SET revoked_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (invitation_id,),
+                )
+                invitation_type = "new_account"
+            else:
+                invitation = connection.execute(
+                    """SELECT id FROM membership_invitations
+                       WHERE id=? AND school_id=? AND status='pending'""",
+                    (invitation_id,school_id),
+                ).fetchone()
+                if invitation is None:
+                    abort(404)
+                connection.execute(
+                    "UPDATE membership_invitations SET status='revoked' WHERE id=?",
+                    (invitation_id,),
+                )
+                invitation_type = "existing_account_link"
+            _record_event(connection,None,school_id,int(current_user.id),
+                          "administrator.invitation_revoked",
+                          {"invitation_id":invitation_id,"invitation_type":invitation_type})
+            connection.commit()
+            return jsonify({"data":{"invitation_id":invitation_id,"status":"revoked"}})
         finally:
             connection.close()
 
