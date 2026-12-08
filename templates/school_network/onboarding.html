@@ -161,12 +161,12 @@
     const divisionList = $("region-options");
     divisionList.replaceChildren(...divisions.map(value => new Option(value,value)));
     const categories = profile && profile.institution_categories_json ? JSON.parse(profile.institution_categories_json) : [];
-    if (categories.length) {
-      const current = $("classification").value;
-      $("classification").replaceChildren(new Option("Select",""));
-      categories.forEach(value => $("classification").add(new Option(value.replaceAll("_"," ").replace(/\\b\\w/g,letter => letter.toUpperCase()),value)));
-      if (categories.includes(current)) $("classification").value = current;
-    }
+    const defaultCategories = ["early_childhood","primary","secondary","combined","vocational","technical","tertiary","special_education","other"];
+    const activeCategories = categories.length ? categories : defaultCategories;
+    const current = $("classification").value;
+    $("classification").replaceChildren(new Option("Select",""));
+    activeCategories.forEach(value => $("classification").add(new Option(value.replaceAll("_"," ").replace(/\\b\\w/g,letter => letter.toUpperCase()),value)));
+    if (activeCategories.includes(current)) $("classification").value = current;
     const docs = profile && profile.document_requirements_json ? JSON.parse(profile.document_requirements_json) : [];
     const languages = profile && profile.supported_languages_json ? JSON.parse(profile.supported_languages_json) : [];
     $("country-guidance").textContent = profile ? "Country profile version " + profile.version + ". " +
@@ -198,7 +198,11 @@
       if (!reference || !resumeToken) throw new Error("Enter both the application reference and resume token.");
       const saved = await request("/api/v1/onboarding/applications/" + reference,"GET",null,resumeToken);
       const data = saved.application || {};
-      fields.forEach(key => { if (data[key] !== undefined && $(key)) $(key).value = data[key] || ""; });
+      fields.forEach(key => {
+        if (data[key] !== undefined && $(key)) {
+          $(key).value = Array.isArray(data[key]) ? data[key].join(", ") : (data[key] || "");
+        }
+      });
       const knownCountry = countryProfiles.some(item => item.country_code === saved.country_code);
       $("country_code").value = knownCountry ? saved.country_code : "OTHER";
       if (!knownCountry) $("other-country-code").value = saved.country_code;
