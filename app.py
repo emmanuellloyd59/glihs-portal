@@ -699,6 +699,9 @@ def initialize_database():
         "staff_memberships" not in schema_tables or "school_membership_id" not in staff_columns
     ):
         staff_initializer(get_db_connection)
+    attendance_initializer = globals().get("initialize_attendance_scheduling")
+    if attendance_initializer is not None:
+        attendance_initializer(get_db_connection)
 
 initialize_database()
 
@@ -3145,6 +3148,10 @@ register_academic_structure_routes(globals())
 from staff_records import initialize_staff_records, register_staff_records_routes
 initialize_staff_records(get_db_connection)
 register_staff_records_routes(globals())
+from attendance_scheduling import (
+    initialize_attendance_scheduling, register_attendance_scheduling_routes,
+)
+register_attendance_scheduling_routes(globals())
 
 # Configurable, tenant-scoped assessment and grading engine.
 from assessment_engine import initialize_assessment_schema, create_assessment_blueprint
