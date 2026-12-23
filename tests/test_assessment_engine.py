@@ -165,7 +165,13 @@ class AssessmentSubjectIntegrationTests(unittest.TestCase):
             lambda uid: _AssessmentTestUser(int(uid), role="teacher" if uid == "2" else "school_admin")
             if uid in {"1","2"} else None
         )
-        self.app.register_blueprint(create_assessment_blueprint(connect, lambda: 7))
+        self.permission_calls = []
+        def permission_guard(name, connection_factory, **kwargs):
+            self.permission_calls.append((name, kwargs.get("school_id")))
+            return True
+        self.app.register_blueprint(
+            create_assessment_blueprint(connect, lambda: 7, permission_guard=permission_guard)
+        )
         self.client = self.app.test_client()
         self._login(1)
 
@@ -208,6 +214,7 @@ class AssessmentSubjectIntegrationTests(unittest.TestCase):
         response = teacher_client.get("/api/assessment/students/1/transcript")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["student_id"], 1)
+        self.assertIn(("academic.view_records", 7), self.permission_calls)
 
     def test_calculation_keeps_each_subject_separate(self):
         response = self.client.post("/api/assessment/results/calculate", json={
