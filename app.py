@@ -951,7 +951,15 @@ def get_user_by_id(user_id):
         if row is None:
             return None
         session_version = session.get("auth_version")
-        if session_version is not None and int(session_version) != int(row["auth_version"]):
+        # A session without a version predates the credential-revocation check.
+        # Fail closed so password resets and other auth-version increments revoke
+        # every pre-existing session, not only sessions carrying the old field.
+        if session_version is None:
+            return None
+        try:
+            if int(session_version) != int(row["auth_version"]):
+                return None
+        except (TypeError, ValueError):
             return None
         if row["is_super_admin"] and row["role"] == "super_admin" and row["school_id"] is None:
             return User(row["id"], row["username"], row["password_hash"],
@@ -1069,6 +1077,10 @@ def login():
             # Start from a clean session, then bind the login to a verified
             # active membership (or retain the platform-owner identity).
             session.clear()
+            # Bind the fresh login to the current credential version before
+            # resolving the membership through the session-aware user loader.
+            # get_user_by_id deliberately rejects sessions without this value.
+            session["auth_version"] = int(getattr(user, "auth_version", 1))
             if not user.is_super_admin:
                 from identity_memberships import resolve_membership
                 connection = get_db_connection()

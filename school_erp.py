@@ -185,16 +185,41 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
             # Each metric has its own permission gate. A role does not gain access
             # to student, academic, or finance data merely by opening the dashboard.
             from authorization import has_permission
+            is_teacher = getattr(current_user, "role", "") == "teacher"
+            has_assignments = _has_table(db, "teacher_class_assignments")
+            assignment_sql = (
+                "SELECT class_level FROM teacher_class_assignments "
+                "WHERE school_id=? AND teacher_id=? AND active=1"
+                if has_assignments else "SELECT NULL WHERE 0"
+            )
+            assignment_params = (sid, int(current_user.id)) if has_assignments else ()
             if has_permission(db, "student.view_records", school_id=sid):
-                metrics["students"] = {
-                    "total": db.execute("SELECT COUNT(*) FROM students WHERE school_id=?", (sid,)).fetchone()[0],
-                    "active": db.execute("SELECT COUNT(*) FROM students WHERE school_id=? AND status='active'", (sid,)).fetchone()[0],
-                }
+                if is_teacher:
+                    metrics["students"] = {
+                        "total": db.execute(
+                            f"SELECT COUNT(*) FROM students WHERE school_id=? AND class_level IN ({assignment_sql})",
+                            (sid, *assignment_params),
+                        ).fetchone()[0],
+                        "active": db.execute(
+                            f"SELECT COUNT(*) FROM students WHERE school_id=? AND status='active' AND class_level IN ({assignment_sql})",
+                            (sid, *assignment_params),
+                        ).fetchone()[0],
+                    }
+                else:
+                    metrics["students"] = {
+                        "total": db.execute("SELECT COUNT(*) FROM students WHERE school_id=?", (sid,)).fetchone()[0],
+                        "active": db.execute("SELECT COUNT(*) FROM students WHERE school_id=? AND status='active'", (sid,)).fetchone()[0],
+                    }
             if has_permission(db, "student.manage_admissions", school_id=sid) and _has_table(db, "student_admissions"):
+                if is_teacher:
+                    admissions_sql = f"SELECT status,COUNT(*) count FROM student_admissions WHERE school_id=? AND requested_class IN ({assignment_sql}) GROUP BY status"
+                    admissions_params = (sid, *assignment_params)
+                else:
+                    admissions_sql = "SELECT status,COUNT(*) count FROM student_admissions WHERE school_id=? GROUP BY status"
+                    admissions_params = (sid,)
                 metrics["admissions"] = {
                     row["status"]: row["count"] for row in db.execute(
-                        "SELECT status,COUNT(*) count FROM student_admissions WHERE school_id=? GROUP BY status",
-                        (sid,),
+                        admissions_sql, admissions_params
                     ).fetchall()
                 }
             if has_permission(db, "school.view_staff", school_id=sid) and _has_table(db, "staff_memberships"):
@@ -204,34 +229,74 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                 ).fetchone()[0]
             if has_permission(db, "academic.view_records", school_id=sid):
                 today = date.today().isoformat()
-                metrics["attendance_today"] = db.execute(
-                    "SELECT COUNT(*) FROM attendance WHERE school_id=? AND attendance_date=?",
-                    (sid, today),
-                ).fetchone()[0]
-                metrics["classes"] = db.execute(
-                    "SELECT COUNT(*) FROM grade_levels WHERE school_id=? AND active=1",
-                    (sid,),
-                ).fetchone()[0] if _has_table(db, "grade_levels") else 0
-                metrics["grades_recorded"] = db.execute(
-                    "SELECT COUNT(*) FROM grades WHERE school_id=?", (sid,)
-                ).fetchone()[0]
-                metrics["teacher_class_assignments"] = db.execute(
-                    "SELECT COUNT(*) FROM teacher_class_assignments WHERE school_id=? AND active=1",
-                    (sid,),
-                ).fetchone()[0] if _has_table(db, "teacher_class_assignments") else 0
-                metrics["assessments"] = db.execute(
-                    "SELECT COUNT(*) FROM configurable_assessments WHERE school_id=?",
-                    (sid,),
-                ).fetchone()[0] if _has_table(db, "configurable_assessments") else 0
-                metrics["report_cards"] = db.execute(
-                    "SELECT COUNT(*) FROM report_cards WHERE school_id=?",
-                    (sid,),
-                ).fetchone()[0]
-                metrics["discipline_records"] = db.execute(
-                    "SELECT COUNT(*) FROM student_disciplinary_records WHERE school_id=?",
-                    (sid,),
-                ).fetchone()[0] if _has_table(db, "student_disciplinary_records") else 0
-            if has_permission(db, "finance.view", school_id=sid):
+                if is_teacher:
+                    metrics["attendance_today"] = db.execute(
+                        f"""SELECT COUNT(*) FROM attendance a JOIN students s
+                            ON s.id=a.student_id AND s.school_id=a.school_id
+                            WHERE a.school_id=? AND a.attendance_date=?
+                              AND s.class_level IN ({assignment_sql})""",
+                        (sid, today, *assignment_params),
+                    ).fetchone()[0]
+                    metrics["classes"] = db.execute(
+                        f"SELECT COUNT(DISTINCT class_level) FROM teacher_class_assignments WHERE school_id=? AND teacher_id=? AND active=1"
+                        if has_assignments else "SELECT 0",
+                        (sid, int(current_user.id)) if has_assignments else (),
+                    ).fetchone()[0]
+                    metrics["grades_recorded"] = db.execute(
+                        f"""SELECT COUNT(*) FROM grades g JOIN students s
+                            ON s.id=g.student_id AND s.school_id=g.school_id
+                            WHERE g.school_id=? AND EXISTS (
+                              SELECT 1 FROM teacher_class_assignments t
+                              WHERE t.school_id=g.school_id AND t.teacher_id=? AND t.active=1
+                                AND t.class_level=s.class_level
+                                AND lower(trim(t.subject))=lower(trim(g.subject)))""",
+                        (sid, int(current_user.id)),
+                    ).fetchone()[0] if has_assignments else 0
+                    metrics["teacher_class_assignments"] = db.execute(
+                        "SELECT COUNT(*) FROM teacher_class_assignments WHERE school_id=? AND teacher_id=? AND active=1"
+                        if has_assignments else "SELECT 0",
+                        (sid, int(current_user.id)) if has_assignments else (),
+                    ).fetchone()[0]
+                    metrics["assessments"] = db.execute(
+                        f"SELECT COUNT(*) FROM configurable_assessments WHERE school_id=? AND class_level IN ({assignment_sql})"
+                        if has_assignments else "SELECT 0",
+                        (sid, *assignment_params) if has_assignments else (),
+                    ).fetchone()[0] if _has_table(db, "configurable_assessments") else 0
+                    metrics["report_cards"] = db.execute(
+                        f"""SELECT COUNT(*) FROM report_cards r JOIN students s
+                            ON s.id=r.student_id AND s.school_id=r.school_id
+                            WHERE r.school_id=? AND s.class_level IN ({assignment_sql})""",
+                        (sid, *assignment_params),
+                    ).fetchone()[0]
+                else:
+                    metrics["attendance_today"] = db.execute(
+                        "SELECT COUNT(*) FROM attendance WHERE school_id=? AND attendance_date=?",
+                        (sid, today),
+                    ).fetchone()[0]
+                    metrics["classes"] = db.execute(
+                        "SELECT COUNT(*) FROM grade_levels WHERE school_id=? AND active=1",
+                        (sid,),
+                    ).fetchone()[0] if _has_table(db, "grade_levels") else 0
+                    metrics["grades_recorded"] = db.execute(
+                        "SELECT COUNT(*) FROM grades WHERE school_id=?", (sid,)
+                    ).fetchone()[0]
+                    metrics["teacher_class_assignments"] = db.execute(
+                        "SELECT COUNT(*) FROM teacher_class_assignments WHERE school_id=? AND active=1",
+                        (sid,),
+                    ).fetchone()[0] if has_assignments else 0
+                    metrics["assessments"] = db.execute(
+                        "SELECT COUNT(*) FROM configurable_assessments WHERE school_id=?",
+                        (sid,),
+                    ).fetchone()[0] if _has_table(db, "configurable_assessments") else 0
+                    metrics["report_cards"] = db.execute(
+                        "SELECT COUNT(*) FROM report_cards WHERE school_id=?",
+                        (sid,),
+                    ).fetchone()[0]
+                    metrics["discipline_records"] = db.execute(
+                        "SELECT COUNT(*) FROM student_disciplinary_records WHERE school_id=?",
+                        (sid,),
+                    ).fetchone()[0] if _has_table(db, "student_disciplinary_records") else 0
+            if has_permission(db, "finance.view", school_id=sid) and not is_teacher:
                 metrics["fee_accounts"] = db.execute(
                     "SELECT COUNT(*) FROM student_finances WHERE school_id=?", (sid,)
                 ).fetchone()[0]
@@ -334,10 +399,19 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
         db = connection_factory()
         try:
             params = [sid]
+            is_teacher = getattr(current_user, "role", "") == "teacher"
+            assignment_table = _has_table(db, "teacher_class_assignments")
+            # Teacher reporting is constrained by the canonical active class/subject
+            # assignments. Missing assignment infrastructure fails closed.
             if dataset == "students":
                 sql = """SELECT admission_number,student_id_number,full_name,class_level,status,
                                 enrollment_date,created_at
                          FROM students WHERE school_id=?"""
+                if is_teacher:
+                    sql += (" AND class_level IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND class_level=?"; params.append(class_level)
                 sql += " ORDER BY class_level,full_name LIMIT 5000"
@@ -345,6 +419,11 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                 sql = """SELECT application_number,applicant_name,requested_class,status,
                                 submitted_at,created_at
                          FROM student_admissions WHERE school_id=?"""
+                if is_teacher:
+                    sql += (" AND requested_class IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND requested_class=?"; params.append(class_level)
                 sql += " ORDER BY created_at DESC LIMIT 5000"
@@ -354,6 +433,11 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                          FROM attendance a JOIN students s
                            ON s.id=a.student_id AND s.school_id=a.school_id
                          WHERE a.school_id=?"""
+                if is_teacher:
+                    sql += (" AND s.class_level IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND s.class_level=?"; params.append(class_level)
                 if date_from:
@@ -367,6 +451,13 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                          FROM grades g JOIN students s
                            ON s.id=g.student_id AND s.school_id=g.school_id
                          WHERE g.school_id=?"""
+                if is_teacher:
+                    sql += (" AND EXISTS (SELECT 1 FROM teacher_class_assignments t "
+                            "WHERE t.school_id=g.school_id AND t.teacher_id=? AND t.active=1 "
+                            "AND t.class_level=s.class_level AND lower(trim(t.subject))=lower(trim(g.subject)))"
+                            if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.append(int(current_user.id))
                 if class_level:
                     sql += " AND s.class_level=?"; params.append(class_level)
                 if year:
@@ -381,6 +472,11 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                          FROM student_finances f JOIN students s
                            ON s.id=f.student_id AND s.school_id=f.school_id
                          WHERE f.school_id=?"""
+                if is_teacher:
+                    sql += (" AND s.class_level IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND s.class_level=?"; params.append(class_level)
                 if year:

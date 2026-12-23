@@ -51,6 +51,15 @@ class ReportCardTests(unittest.TestCase):
                    VALUES (1, 'Grade 7', 'Mathematics', ?, 'Monday', '08:00', '09:00', '', ?)""",
                 (teacher_id, teacher_id),
             )
+            # Create explicit active memberships for these test accounts.
+            # The production user loader requires a current membership and an
+            # auth-version-bound session; tests must model that invariant.
+            connection.execute(
+                """INSERT OR IGNORE INTO school_memberships
+                   (user_id, school_id, role, status, is_primary)
+                   SELECT id, school_id, role, 'active', 1 FROM users
+                   WHERE username IN ('test_student','test_teacher','test_principal')"""
+            )
             connection.commit()
         finally:
             connection.close()
@@ -58,13 +67,21 @@ class ReportCardTests(unittest.TestCase):
     def login_as(self, username):
         connection = get_db_connection()
         try:
-            user_id = connection.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()["id"]
+            user = connection.execute(
+                "SELECT id, auth_version FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            membership = connection.execute(
+                "SELECT id FROM school_memberships WHERE user_id=? AND status='active' ORDER BY is_primary DESC,id LIMIT 1",
+                (user["id"],),
+            ).fetchone()
         finally:
             connection.close()
         client = app.test_client()
         with client.session_transaction() as session:
-            session["_user_id"] = str(user_id)
+            session["_user_id"] = str(user["id"])
             session["_fresh"] = True
+            session["auth_version"] = int(user["auth_version"] or 1)
+            session["active_membership_id"] = int(membership["id"])
         return client
 
     def test_report_card_route_requires_login(self):
