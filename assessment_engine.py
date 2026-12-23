@@ -428,6 +428,17 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     def transcript(student_id):
         sid=scope(); role(ROLES_GRADE); db=get_db_connection()
         try:
+            student = db.execute(
+                "SELECT class_level FROM students WHERE id=? AND school_id=?",
+                (student_id, sid),
+            ).fetchone()
+            if student is None:
+                abort(404)
+            # A teacher may see a transcript only when actively assigned to the
+            # student's class. School membership alone is not a classroom grant.
+            if (getattr(current_user, "role", "") == "teacher"
+                    and not teacher_assigned(db, sid, student["class_level"])):
+                abort(403)
             rows=db.execute("""SELECT r.id,r.academic_year,r.period_name,
               COALESCE((SELECT c.proposed_percentage FROM assessment_result_corrections c
                 WHERE c.result_id=r.id AND c.school_id=r.school_id AND c.status='approved'
