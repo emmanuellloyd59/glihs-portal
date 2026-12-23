@@ -1077,6 +1077,10 @@ def login():
             # Start from a clean session, then bind the login to a verified
             # active membership (or retain the platform-owner identity).
             session.clear()
+            # Bind the fresh login to the current credential version before
+            # resolving the membership through the session-aware user loader.
+            # get_user_by_id deliberately rejects sessions without this value.
+            session["auth_version"] = int(getattr(user, "auth_version", 1))
             if not user.is_super_admin:
                 from identity_memberships import resolve_membership
                 connection = get_db_connection()
