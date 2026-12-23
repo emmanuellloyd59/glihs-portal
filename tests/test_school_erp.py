@@ -20,8 +20,10 @@ from school_erp import (
 
 class _TestUser(UserMixin):
     id = 10
-    role = "school_admin"
     is_super_admin = False
+
+    def __init__(self, role="school_admin"):
+        self.role = role
 
 
 class SchoolERPTests(unittest.TestCase):
@@ -107,7 +109,7 @@ class SchoolERPTests(unittest.TestCase):
     def test_empty_values_are_safe(self):
         self.assertEqual(_csv_cell(None), "")
 
-    def _client_with_school_data(self):
+    def _client_with_school_data(self, role="school_admin"):
         db = self.connect()
         db.executescript("""
           CREATE TABLE students(
@@ -149,14 +151,18 @@ class SchoolERPTests(unittest.TestCase):
         """)
         db.execute("INSERT INTO students VALUES(1,1,'A-001','STU-1','Student One','Grade 7','active','2026-09-01',CURRENT_TIMESTAMP)")
         db.execute("INSERT INTO students VALUES(2,2,'B-001','STU-2','Other School Student','Grade 7','active','2026-09-01',CURRENT_TIMESTAMP)")
+        db.execute("INSERT INTO students VALUES(3,1,'A-002','STU-2','Student Two','Grade 8','active','2026-09-01',CURRENT_TIMESTAMP)")
         db.execute("INSERT INTO student_admissions(school_id,application_number,applicant_name,requested_class,status) VALUES(1,'APP-1','Student One','Grade 7','converted')")
         db.execute("INSERT INTO staff_memberships(school_id,membership_status) VALUES(1,'active')")
         db.execute("INSERT INTO grade_levels(school_id,active) VALUES(1,1)")
-        db.execute("INSERT INTO teacher_class_assignments(school_id,teacher_id,class_level,subject,active) VALUES(1,99,'Grade 7','Mathematics',1)")
+        db.execute("INSERT INTO teacher_class_assignments(school_id,teacher_id,class_level,subject,active) VALUES(1,10,'Grade 7','Mathematics',1)")
+        db.execute("INSERT INTO teacher_class_assignments(school_id,teacher_id,class_level,subject,active) VALUES(1,11,'Grade 8','Science',1)")
         db.execute("INSERT INTO attendance(school_id,student_id,attendance_date,status) VALUES(1,1,'2026-09-02','present')")
+        db.execute("INSERT INTO attendance(school_id,student_id,attendance_date,status) VALUES(1,3,'2026-09-02','absent')")
         db.execute("INSERT INTO grades(school_id,student_id,subject,assessment,score,max_score,academic_year,term) VALUES(1,1,'Mathematics','Test 1',18,20,'2026-2027','Term 1')")
-        db.execute("INSERT INTO configurable_assessments(school_id) VALUES(1)")
-        db.execute("INSERT INTO report_cards(school_id) VALUES(1)")
+        db.execute("INSERT INTO grades(school_id,student_id,subject,assessment,score,max_score,academic_year,term) VALUES(1,3,'Science','Test 1',15,20,'2026-2027','Term 1')")
+        db.execute("INSERT INTO configurable_assessments(school_id,class_level) VALUES(1,'Grade 7'),(1,'Grade 8')")
+        db.execute("INSERT INTO report_cards(school_id,student_id) VALUES(1,1),(1,3)")
         db.execute("INSERT INTO student_disciplinary_records(school_id) VALUES(1)")
         db.commit()
         db.close()
@@ -165,7 +171,7 @@ class SchoolERPTests(unittest.TestCase):
         app.secret_key = "test-secret"
         app.config["TESTING"] = True
         login_manager = LoginManager(app)
-        login_manager.user_loader(lambda user_id: _TestUser() if user_id == "10" else None)
+        login_manager.user_loader(lambda user_id: _TestUser(role=role) if user_id == "10" else None)
         app.register_blueprint(create_school_erp_blueprint(self.connect, lambda: 1))
         client = app.test_client()
         with client.session_transaction() as session:
@@ -202,6 +208,34 @@ class SchoolERPTests(unittest.TestCase):
             self.assertEqual(dashboard.json["metrics"]["assessments"], 1)
             self.assertEqual(dashboard.json["metrics"]["report_cards"], 1)
             self.assertEqual(dashboard.json["metrics"]["discipline_records"], 1)
+
+    def test_teacher_reports_and_dashboard_are_limited_to_active_class_subject_assignments(self):
+        with patch("authorization.require_permission", lambda *args, **kwargs: None), \\
+             patch("authorization.has_permission", lambda *args, **kwargs: True):
+            client = self._client_with_school_data(role="teacher")
+            students = client.get("/api/erp/reports/students")
+            self.assertEqual(students.status_code, 200)
+            self.assertEqual([row["full_name"] for row in students.json["rows"]], ["Student One"])
+            self.assertEqual(client.get("/api/erp/reports/students?class_level=Grade%208").json["count"], 0)
+
+            attendance = client.get("/api/erp/reports/attendance")
+            self.assertEqual(attendance.status_code, 200)
+            self.assertEqual(attendance.json["count"], 1)
+            self.assertEqual(attendance.json["rows"][0]["full_name"], "Student One")
+
+            grades = client.get("/api/erp/reports/grades")
+            self.assertEqual(grades.status_code, 200)
+            self.assertEqual(grades.json["count"], 1)
+            self.assertEqual(grades.json["rows"][0]["subject"], "Mathematics")
+
+            dashboard = client.get("/api/erp/dashboard")
+            self.assertEqual(dashboard.status_code, 200)
+            self.assertEqual(dashboard.json["metrics"]["students"]["total"], 1)
+            self.assertEqual(dashboard.json["metrics"]["attendance_today"], 0)
+            self.assertEqual(dashboard.json["metrics"]["classes"], 1)
+            self.assertEqual(dashboard.json["metrics"]["grades_recorded"], 1)
+            self.assertEqual(dashboard.json["metrics"]["report_cards"], 1)
+            self.assertNotIn("fee_accounts", dashboard.json["metrics"])
 
     def test_csv_export_is_available_for_authorized_students(self):
         with patch("authorization.require_permission", lambda *args, **kwargs: None), \
