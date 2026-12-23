@@ -168,7 +168,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/grading-scales")
     @login_required
     def create_scale():
-        sid=scope(); role(ROLES_CONFIGURE); d=data(); name=str(d.get("name","")).strip()
+        sid=scope(); permission("school.manage_grading",sid); d=data(); name=str(d.get("name","")).strip()
         if not name or len(name)>100: abort(400,description="Grading scale name required")
         try: bands=validate_grade_bands(d.get("bands"))
         except ValueError as e: abort(400,description=str(e))
@@ -192,7 +192,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/assessments")
     @login_required
     def create_assessment():
-        sid=scope(); role(ROLES_GRADE); d=data()
+        sid=scope(); permission("academic.manage_records",sid); d=data()
         title,subject,level=(str(d.get(k,"")).strip() for k in ("title","subject","class_level"))
         kind=str(d.get("assessment_type","")); year,period=(str(d.get(k,"")).strip() for k in ("academic_year","period_name"))
         if not all((title,subject,level,year,period)) or kind not in ASSESSMENT_TYPES: abort(400,description="Assessment details and supported type are required")
@@ -215,7 +215,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/assessments/<int:aid>/scores")
     @login_required
     def record_score(aid):
-        sid=scope(); role(ROLES_GRADE); d=data()
+        sid=scope(); permission("academic.manage_records",sid); d=data()
         try: score=_decimal(d.get("score"),"score")
         except ValueError as e: abort(400,description=str(e))
         db=get_db_connection()
@@ -244,7 +244,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/results/calculate")
     @login_required
     def calculate():
-        sid=scope(); role(ROLES_GRADE); d=data()
+        sid=scope(); permission("academic.manage_records",sid); d=data()
         student_id,year,period,scale_id=d.get("student_id"),str(d.get("academic_year","")),str(d.get("period_name","")),d.get("grading_scale_id")
         db=get_db_connection()
         try:
@@ -306,7 +306,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/results/<int:rid>/request-publication")
     @login_required
     def request_publication(rid):
-        sid=scope(); role(ROLES_GRADE); d=data(); db=get_db_connection()
+        sid=scope(); permission("academic.manage_records",sid); d=data(); db=get_db_connection()
         try:
             row=db.execute("SELECT status FROM assessment_results WHERE id=? AND school_id=?",(rid,sid)).fetchone()
             if row is None: abort(404)
@@ -320,7 +320,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/approvals/<int:reqid>/decision")
     @login_required
     def decide(reqid):
-        sid=scope(); role(ROLES_APPROVE); d=data(); decision=str(d.get("decision",""))
+        sid=scope(); permission("academic.publish_results",sid); d=data(); decision=str(d.get("decision",""))
         if decision not in {"approved","rejected"}: abort(400,description="Decision must be approved or rejected")
         db=get_db_connection()
         try:
@@ -341,7 +341,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/results/<int:rid>/corrections")
     @login_required
     def request_correction(rid):
-        sid=scope(); role(ROLES_GRADE); d=data()
+        sid=scope(); permission("academic.manage_records",sid); d=data()
         reason=str(d.get("reason","")).strip()
         grade=str(d.get("grade","")).strip()
         try: pct=_decimal(d.get("percentage"),"percentage")
@@ -404,7 +404,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.post("/corrections/<int:cid>/decision")
     @login_required
     def decide_correction(cid):
-        sid=scope(); role(ROLES_APPROVE); d=data()
+        sid=scope(); permission("academic.publish_results",sid); d=data()
         decision=str(d.get("decision",""))
         if decision not in {"approved","rejected"}: abort(400,description="Decision must be approved or rejected")
         db=get_db_connection()
@@ -426,7 +426,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.get("/students/<int:student_id>/transcript")
     @login_required
     def transcript(student_id):
-        sid=scope(); role(ROLES_GRADE); db=get_db_connection()
+        sid=scope(); permission("academic.manage_records",sid); db=get_db_connection()
         try:
             student = db.execute(
                 "SELECT class_level FROM students WHERE id=? AND school_id=?",
