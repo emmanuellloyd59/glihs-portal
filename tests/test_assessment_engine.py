@@ -193,7 +193,9 @@ class AssessmentSubjectIntegrationTests(unittest.TestCase):
         db.close()
 
         teacher_client = self.app.test_client()
-        self._login(2)
+        with teacher_client.session_transaction() as session:
+            session["_user_id"] = "2"
+            session["_fresh"] = True
         response = teacher_client.get("/api/assessment/students/1/transcript")
         self.assertEqual(response.status_code, 403)
 
