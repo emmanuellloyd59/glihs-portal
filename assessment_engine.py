@@ -6,9 +6,6 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import Blueprint, abort, jsonify, request
 from flask_login import current_user, login_required
 
-ROLES_CONFIGURE={"principal","super_admin","school_admin","academic_admin"}
-ROLES_GRADE=ROLES_CONFIGURE|{"teacher","registrar"}
-ROLES_APPROVE=ROLES_CONFIGURE
 ASSESSMENT_TYPES={"examination","continuous_assessment","assignment","project","practical","oral"}
 
 def _decimal(value,label):
@@ -133,14 +130,19 @@ def initialize_assessment_schema(get_db_connection):
         db.commit()
     finally: db.close()
 
-def create_assessment_blueprint(get_db_connection,require_school_context):
+def create_assessment_blueprint(get_db_connection,require_school_context,permission_guard=None):
     bp=Blueprint("assessment_engine",__name__,url_prefix="/api/assessment")
     def scope():
         sid=require_school_context()
         if not sid: abort(403)
         return int(sid)
-    def role(allowed):
-        if getattr(current_user,"role","") not in allowed and not getattr(current_user,"is_super_admin",False): abort(403)
+    def permission(name, school_id):
+        # All assessment operations use the platform's central RBAC/ABAC policy.
+        # Tests may inject a guard, while production defaults to require_permission.
+        if permission_guard is not None:
+            return permission_guard(name, get_db_connection, school_id=school_id)
+        from authorization import require_permission
+        return require_permission(name, get_db_connection, school_id=school_id)
     def data():
         obj=request.get_json(silent=True)
         if not isinstance(obj,dict): abort(400,description="JSON object required")
@@ -183,7 +185,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.get("/grading-scales")
     @login_required
     def list_scales():
-        sid=scope(); db=get_db_connection()
+        sid=scope(); permission("academic.view_records",sid); db=get_db_connection()
         try:
             rows=db.execute("SELECT * FROM assessment_grading_scales WHERE school_id=? ORDER BY name,version DESC",(sid,)).fetchall()
             return jsonify(items=[{"id":r["id"],"name":r["name"],"version":r["version"],"bands":json.loads(r["bands_json"]),"status":r["status"]} for r in rows])
@@ -426,7 +428,7 @@ def create_assessment_blueprint(get_db_connection,require_school_context):
     @bp.get("/students/<int:student_id>/transcript")
     @login_required
     def transcript(student_id):
-        sid=scope(); permission("academic.manage_records",sid); db=get_db_connection()
+        sid=scope(); permission("academic.view_records",sid); db=get_db_connection()
         try:
             student = db.execute(
                 "SELECT class_level FROM students WHERE id=? AND school_id=?",
