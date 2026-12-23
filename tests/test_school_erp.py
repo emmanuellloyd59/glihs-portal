@@ -210,8 +210,7 @@ class SchoolERPTests(unittest.TestCase):
             self.assertEqual(dashboard.json["metrics"]["discipline_records"], 1)
 
     def test_teacher_reports_and_dashboard_are_limited_to_active_class_subject_assignments(self):
-        with patch("authorization.require_permission", lambda *args, **kwargs: None), \\
-             patch("authorization.has_permission", lambda *args, **kwargs: True):
+        with patch("authorization.require_permission", lambda *args, **kwargs: None), patch("authorization.has_permission", lambda *args, **kwargs: True):
             client = self._client_with_school_data(role="teacher")
             students = client.get("/api/erp/reports/students")
             self.assertEqual(students.status_code, 200)
