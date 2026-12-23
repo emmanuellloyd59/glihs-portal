@@ -94,8 +94,9 @@ class _AssessmentTestUser:
     role = "school_admin"
     is_super_admin = False
 
-    def __init__(self, user_id=1):
+    def __init__(self, user_id=1, role="school_admin"):
         self.id = user_id
+        self.role = role
 
     def get_id(self):
         return str(self.id)
@@ -160,7 +161,10 @@ class AssessmentSubjectIntegrationTests(unittest.TestCase):
         self.app.secret_key = "assessment-test-secret"
         self.app.config["TESTING"] = True
         login_manager = LoginManager(self.app)
-        login_manager.user_loader(lambda uid: _AssessmentTestUser(int(uid)) if uid in {"1","2"} else None)
+        login_manager.user_loader(
+            lambda uid: _AssessmentTestUser(int(uid), role="teacher" if uid == "2" else "school_admin")
+            if uid in {"1","2"} else None
+        )
         self.app.register_blueprint(create_assessment_blueprint(connect, lambda: 7))
         self.client = self.app.test_client()
         self._login(1)
@@ -173,6 +177,35 @@ class AssessmentSubjectIntegrationTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session["_user_id"] = str(user_id)
             session["_fresh"] = True
+
+    def test_teacher_transcript_requires_an_active_class_assignment(self):
+        db = self.connect()
+        db.execute("""INSERT INTO assessment_results
+          (school_id,student_id,academic_year,period_name,grading_scale_id,grading_scale_version,
+           grading_snapshot_json,calculation_snapshot_json,percentage,grade,status,issued_at,issued_by)
+          VALUES(7,1,'2026-2027','Term 2',1,1,? ,? ,'80.00','B','issued',
+                 '2026-11-28T00:00:00+00:00',1)""",
+          (json.dumps({"bands": BANDS}), json.dumps({"overall": {}, "subjects": []})))
+        db.execute("""CREATE TABLE teacher_class_assignments(
+          id INTEGER PRIMARY KEY,school_id INTEGER,teacher_id INTEGER,class_level TEXT,
+          subject TEXT,active INTEGER DEFAULT 1)""")
+        db.commit()
+        db.close()
+
+        teacher_client = self.app.test_client()
+        self._login(2)
+        response = teacher_client.get("/api/assessment/students/1/transcript")
+        self.assertEqual(response.status_code, 403)
+
+        db = self.connect()
+        db.execute("""INSERT INTO teacher_class_assignments
+          (school_id,teacher_id,class_level,subject,active)
+          VALUES(7,2,'Grade 8','Mathematics',1)""")
+        db.commit()
+        db.close()
+        response = teacher_client.get("/api/assessment/students/1/transcript")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["student_id"], 1)
 
     def test_calculation_keeps_each_subject_separate(self):
         response = self.client.post("/api/assessment/results/calculate", json={
