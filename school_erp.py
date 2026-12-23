@@ -334,10 +334,19 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
         db = connection_factory()
         try:
             params = [sid]
+            is_teacher = getattr(current_user, "role", "") == "teacher"
+            assignment_table = _has_table(db, "teacher_class_assignments")
+            # Teacher reporting is constrained by the canonical active class/subject
+            # assignments. Missing assignment infrastructure fails closed.
             if dataset == "students":
                 sql = """SELECT admission_number,student_id_number,full_name,class_level,status,
                                 enrollment_date,created_at
                          FROM students WHERE school_id=?"""
+                if is_teacher:
+                    sql += (" AND class_level IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND class_level=?"; params.append(class_level)
                 sql += " ORDER BY class_level,full_name LIMIT 5000"
@@ -345,6 +354,11 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                 sql = """SELECT application_number,applicant_name,requested_class,status,
                                 submitted_at,created_at
                          FROM student_admissions WHERE school_id=?"""
+                if is_teacher:
+                    sql += (" AND requested_class IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND requested_class=?"; params.append(class_level)
                 sql += " ORDER BY created_at DESC LIMIT 5000"
@@ -354,6 +368,11 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                          FROM attendance a JOIN students s
                            ON s.id=a.student_id AND s.school_id=a.school_id
                          WHERE a.school_id=?"""
+                if is_teacher:
+                    sql += (" AND s.class_level IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND s.class_level=?"; params.append(class_level)
                 if date_from:
@@ -367,6 +386,13 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                          FROM grades g JOIN students s
                            ON s.id=g.student_id AND s.school_id=g.school_id
                          WHERE g.school_id=?"""
+                if is_teacher:
+                    sql += (" AND EXISTS (SELECT 1 FROM teacher_class_assignments t "
+                            "WHERE t.school_id=g.school_id AND t.teacher_id=? AND t.active=1 "
+                            "AND t.class_level=s.class_level AND lower(trim(t.subject))=lower(trim(g.subject)))"
+                            if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.append(int(current_user.id))
                 if class_level:
                     sql += " AND s.class_level=?"; params.append(class_level)
                 if year:
@@ -381,6 +407,11 @@ def create_school_erp_blueprint(connection_factory, require_school_context):
                          FROM student_finances f JOIN students s
                            ON s.id=f.student_id AND s.school_id=f.school_id
                          WHERE f.school_id=?"""
+                if is_teacher:
+                    sql += (" AND s.class_level IN (SELECT class_level FROM teacher_class_assignments "
+                            "WHERE school_id=? AND teacher_id=? AND active=1)" if assignment_table else " AND 1=0")
+                    if assignment_table:
+                        params.extend((sid, int(current_user.id)))
                 if class_level:
                     sql += " AND s.class_level=?"; params.append(class_level)
                 if year:
