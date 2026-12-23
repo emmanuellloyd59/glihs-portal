@@ -142,7 +142,13 @@ class SchoolERPTests(unittest.TestCase):
             academic_year TEXT, term TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
           );
           CREATE TABLE configurable_assessments(id INTEGER PRIMARY KEY,school_id INTEGER,class_level TEXT);
-          CREATE TABLE report_cards(id INTEGER PRIMARY KEY,school_id INTEGER);
+          CREATE TABLE report_cards(
+            id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL,
+            academic_year TEXT NOT NULL, term TEXT NOT NULL,
+            published INTEGER NOT NULL DEFAULT 0, published_by INTEGER,
+            published_at TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            school_id INTEGER
+          );
           CREATE TABLE student_disciplinary_records(id INTEGER PRIMARY KEY,school_id INTEGER);
           CREATE TABLE student_finances(
             id INTEGER PRIMARY KEY,school_id INTEGER,academic_year TEXT,
@@ -162,7 +168,7 @@ class SchoolERPTests(unittest.TestCase):
         db.execute("INSERT INTO grades(school_id,student_id,subject,assessment,score,max_score,academic_year,term) VALUES(1,1,'Mathematics','Test 1',18,20,'2026-2027','Term 1')")
         db.execute("INSERT INTO grades(school_id,student_id,subject,assessment,score,max_score,academic_year,term) VALUES(1,3,'Science','Test 1',15,20,'2026-2027','Term 1')")
         db.execute("INSERT INTO configurable_assessments(school_id,class_level) VALUES(1,'Grade 7'),(1,'Grade 8')")
-        db.execute("INSERT INTO report_cards(school_id,student_id) VALUES(1,1),(1,3)")
+        db.execute("INSERT INTO report_cards(school_id,student_id,academic_year,term,published) VALUES(1,1,'2026-2027','Term 1',1),(1,3,'2026-2027','Term 1',1)")
         db.execute("INSERT INTO student_disciplinary_records(school_id) VALUES(1)")
         db.commit()
         db.close()
