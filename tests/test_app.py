@@ -242,11 +242,11 @@ class CMHSPortalTests(PortalTestSupport, unittest.TestCase):
             # Sessions created before auth-version enforcement are revoked.
             self.assertIsNone(portal.get_user_by_id(user_id))
             current_user = portal.get_user_by_username("super_demo")
-            portal.session["auth_version"] = current_user.auth_version
+            portal.portal.session["auth_version"] = current_user.auth_version
             self.assertIsNotNone(portal.get_user_by_id(user_id))
-            session["auth_version"] = current_user.auth_version - 1
+            portal.session["auth_version"] = current_user.auth_version - 1
             self.assertIsNone(portal.get_user_by_id(user_id))
-            session["auth_version"] = "not-a-version"
+            portal.session["auth_version"] = "not-a-version"
             self.assertIsNone(portal.get_user_by_id(user_id))
 
     def test_student_cannot_open_staff_student_records(self):
