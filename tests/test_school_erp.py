@@ -200,19 +200,19 @@ class SchoolERPTests(unittest.TestCase):
 
             attendance = client.get("/api/erp/reports/attendance?date_from=2026-09-01&date_to=2026-09-30")
             self.assertEqual(attendance.status_code, 200)
-            self.assertEqual(attendance.json["count"], 1)
+            self.assertEqual(attendance.json["count"], 2)  # Both attendance records belong to this school.
 
             grades = client.get("/api/erp/reports/grades?academic_year=2026-2027&term=Term%201")
             self.assertEqual(grades.status_code, 200)
-            self.assertEqual(grades.json["count"], 1)
+            self.assertEqual(grades.json["count"], 2)  # Both students in this school have a grade record.
             self.assertEqual(grades.json["rows"][0]["subject"], "Mathematics")
 
             dashboard = client.get("/api/erp/dashboard")
             self.assertEqual(dashboard.status_code, 200)
             self.assertEqual(dashboard.json["school"]["id"], 1)
-            self.assertEqual(dashboard.json["metrics"]["teacher_class_assignments"], 1)
-            self.assertEqual(dashboard.json["metrics"]["assessments"], 1)
-            self.assertEqual(dashboard.json["metrics"]["report_cards"], 1)
+            self.assertEqual(dashboard.json["metrics"]["teacher_class_assignments"], 2)
+            self.assertEqual(dashboard.json["metrics"]["assessments"], 2)
+            self.assertEqual(dashboard.json["metrics"]["report_cards"], 2)
             self.assertEqual(dashboard.json["metrics"]["discipline_records"], 1)
 
     def test_teacher_reports_and_dashboard_are_limited_to_active_class_subject_assignments(self):
