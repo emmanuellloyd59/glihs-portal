@@ -191,7 +191,7 @@ class SchoolERPTests(unittest.TestCase):
             client = self._client_with_school_data()
             students = client.get("/api/erp/reports/students")
             self.assertEqual(students.status_code, 200)
-            self.assertEqual(students.json["count"], 1)
+            self.assertEqual(students.json["count"], 2)  # Two records belong to this school; the third belongs to another school.
             self.assertEqual(students.json["rows"][0]["full_name"], "Student One")
 
             admissions = client.get("/api/erp/reports/admissions")
