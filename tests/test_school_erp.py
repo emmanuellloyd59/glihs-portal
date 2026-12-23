@@ -141,7 +141,7 @@ class SchoolERPTests(unittest.TestCase):
             subject TEXT, assessment TEXT, score REAL, max_score REAL,
             academic_year TEXT, term TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
           );
-          CREATE TABLE configurable_assessments(id INTEGER PRIMARY KEY,school_id INTEGER);
+          CREATE TABLE configurable_assessments(id INTEGER PRIMARY KEY,school_id INTEGER,class_level TEXT);
           CREATE TABLE report_cards(id INTEGER PRIMARY KEY,school_id INTEGER);
           CREATE TABLE student_disciplinary_records(id INTEGER PRIMARY KEY,school_id INTEGER);
           CREATE TABLE student_finances(
